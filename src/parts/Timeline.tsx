@@ -14,18 +14,44 @@ const STEPS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 30, 60, 120, 300, 600, 1200, 1800
 /** 小さい絵の控え。同じ本番の間だけ使い回す */
 class Thumbs {
   private readonly got = new Map<string, HTMLImageElement | null>();
+  /** カメラごとの、出せる絵の一覧（コマの順） */
+  private readonly have = new Map<string, [number, HTMLImageElement][]>();
   constructor(private readonly ring: () => void) {}
+
+  /** その場所の絵。まだ届いていなければ、届くまでの間は、近くの絵で代わりをする */
   get(cam: number, frame: number, h: number, gray: boolean): HTMLImageElement | null {
     const url = thumbUrl(cam, frame, h, gray);
-    const have = this.got.get(url);
-    if (have !== undefined) return have?.complete && have.naturalWidth ? have : null;
-    const img = new Image();
-    this.got.set(url, img);
-    img.onload = this.ring;
-    img.onerror = () => this.got.set(url, null);
-    img.src = url;
-    return null;
+    const lane = `${cam} ${gray}`;
+    const img = this.got.get(url);
+    if (img === undefined) {
+      const p = new Image();
+      this.got.set(url, null);
+      p.onload = () => {
+        this.got.set(url, p);
+        const l = this.have.get(lane) ?? [];
+        l.splice(after(l, frame), 0, [frame, p]);
+        this.have.set(lane, l);
+        this.ring();
+      };
+      p.src = url;
+    }
+    if (img) return img;
+    const l = this.have.get(lane) ?? [];
+    const i = after(l, frame);
+    const [a, b] = [l[i - 1], l[i]];
+    return (!b || (a && frame - a[0] <= b[0] - frame) ? a : b)?.[1] ?? null;
   }
+}
+
+/** 並んだ絵の中で、そのコマより後ろの最初の場所 */
+function after(l: [number, unknown][], frame: number): number {
+  let [a, b] = [0, l.length];
+  while (a < b) {
+    const m = (a + b) >> 1;
+    if (l[m][0] <= frame) a = m + 1;
+    else b = m;
+  }
+  return a;
 }
 
 type Props = { view: View; lanes: Lanes; wave: Uint8Array; sel: Sel; choose: (s: Sel) => void; k: number; seek: (k: number) => void; playing: boolean; inside: string };

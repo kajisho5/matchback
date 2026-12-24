@@ -177,17 +177,17 @@ export function Monitor({ view, sel, k, seek, jump, halt, cut, cue, pair, setPai
           <Label className="right-2" shot={waiting ? null : pair.right && (pair.right.live ? { ...pair.right, name: "収録のまま" } : pair.right)} />
         </div>
       </div>
-      <div className="flex h-[34px] flex-none items-center justify-between border-t border-line px-2 text-[12px]">
+      <div className="@container flex h-[34px] flex-none items-center justify-between border-t border-line px-2 text-[12px] whitespace-nowrap">
         <div className="flex items-center gap-0.5">
           <IconButton n="wipe" label="左右で見くらべる（W）" on={wipe} onClick={() => setWipe(!wipe)} />
           <i className="mx-1.5 h-4 w-px bg-line" />
-          <button type="button" className="ic txt" title="1秒戻る（Shift＋←）" onClick={() => jump(k - second)}>
+          <button type="button" className="ic txt @max-[570px]:hidden" title="1秒戻る（Shift＋←）" onClick={() => jump(k - second)}>
             −1秒
           </button>
           <IconButton n="back" label="1コマ戻る（←）" onClick={() => halt(k - 1)} />
           <IconButton n={playing ? "pause" : "play"} label={playing ? "止める（スペース）" : "再生（スペース）"} onClick={() => setPlaying(!playing)} />
           <IconButton n="fwd" label="1コマ進む（→）" onClick={() => halt(k + 1)} />
-          <button type="button" className="ic txt" title="1秒進む（Shift＋→）" onClick={() => jump(k + second)}>
+          <button type="button" className="ic txt @max-[570px]:hidden" title="1秒進む（Shift＋→）" onClick={() => jump(k + second)}>
             ＋1秒
           </button>
           <i className="mx-1.5 h-4 w-px bg-line" />
@@ -198,7 +198,7 @@ export function Monitor({ view, sel, k, seek, jump, halt, cut, cue, pair, setPai
           <IconButton n="cutf" label="次のカット（↓）" onClick={() => cut(1)} />
         </div>
         <div className={`flex items-center gap-0.5 ${move ? "" : "opacity-40"}`}>
-          <span className="mr-1.5 text-sub">元素材をずらす</span>
+          <span className="mr-1.5 text-sub @max-[570px]:hidden">元素材をずらす</span>
           <IconButton n="left2" label="1秒前へ（Alt＋Shift＋←）" disabled={!move} onClick={() => step(-second)} />
           <IconButton n="left" label="1コマ前へ（Alt＋←）" disabled={!move} onClick={() => step(-1)} />
           <span className="min-w-16 text-center">{move ? `${move.shift > 0 ? "＋" : move.shift < 0 ? "−" : ""}${Math.abs(move.shift)}コマ` : "–"}</span>

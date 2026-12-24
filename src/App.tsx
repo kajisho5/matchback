@@ -2,7 +2,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type File, type Lanes, type Pair, type Sel, type Show, type To, type View, api, useLanes, useView, useWave } from "./api";
 import { fpsOf } from "./clock";
 import { type Act, next, settled, usable } from "./next";
@@ -16,6 +16,8 @@ import { StatusBar } from "./parts/StatusBar";
 import { Timeline } from "./parts/Timeline";
 
 const MAC = navigator.userAgent.includes("Mac");
+/** タイムラインのうち、カメラの段を除いた高さ */
+const HEIGHT = 124;
 const VIDEO = ["mov", "mp4", "mxf", "m4v", "mts", "m2ts", "avi", "mkv"];
 
 export function App() {
@@ -233,15 +235,19 @@ function Bench({ view, show, lanes, over }: { view: View; show: Show; lanes: Lan
     ends: (d) => halt(d < 0 ? 0 : show.total - 1),
   });
 
+  const upper = useRef<HTMLDivElement>(null);
+  const columns = useColumns(upper, show.width / show.height);
+
   return (
     <>
       <NextLine next={line} view={view} act={act} />
-      <div className={`grid min-h-0 flex-[482_1_0] grid-cols-[clamp(300px,25%,420px)_minmax(0,1fr)_clamp(290px,22.5%,378px)] gap-1.5 rounded-[10px] ${over ? "outline outline-1 outline-active" : ""}`}>
+      <div ref={upper} className={`grid min-h-0 flex-1 gap-1.5 rounded-[10px] ${over ? "outline outline-1 outline-active" : ""}`} style={{ gridTemplateColumns: columns }}>
         <Sources view={view} lanes={lanes} sel={sel} choose={choose} pick={(folder) => void pick(folder)} />
         <Monitor view={view} sel={sel} k={k} seek={seek} jump={jump} halt={halt} cut={cut} cue={cue} pair={pair} setPair={setPair} playing={playing} setPlaying={setPlaying} wipe={wipe} setWipe={setWipe} />
         <Properties view={view} lanes={lanes} sel={sel} />
       </div>
-      <div className="flex min-h-0 flex-[300_1_0] flex-col [&>section]:flex-1">
+      {/* カメラが増えたら、窓の4割までタイムラインを高くする */}
+      <div className="flex flex-none flex-col [&>section]:flex-1" style={{ height: `min(${HEIGHT + 44 * show.cameras.length}px, 40.5vh)` }}>
         <Timeline view={view} lanes={lanes} wave={wave} sel={sel} choose={choose} k={k} seek={halt} playing={playing} inside={pair.right && !pair.right.live ? pair.right.time : ""} />
       </div>
       <StatusBar view={view} lanes={lanes} />
@@ -250,6 +256,22 @@ function Bench({ view, show, lanes, over }: { view: View; show: Show; lanes: Lan
       {wrote && <WroteDialog {...wrote} close={() => setWrote(null)} />}
     </>
   );
+}
+
+/** 左・モニター・右の幅。モニターの絵がすき間なく収まる幅にして、残りを左右で分ける */
+function useColumns(ref: React.RefObject<HTMLDivElement | null>, ratio: number): string {
+  const [size, setSize] = useState<[number, number]>([1428, 482]);
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    const fit = () => setSize([el.clientWidth, el.clientHeight]);
+    fit();
+    const o = new ResizeObserver(fit);
+    o.observe(el);
+    return () => o.disconnect();
+  }, [ref]);
+  const rest = size[0] - 12 - Math.max(0, (size[1] - 74) * ratio + 10);
+  const within = (x: number, a: number, b: number) => Math.round(Math.max(a, Math.min(b, x)));
+  return `${within(rest * 0.526, 300, 420)}px minmax(0, 1fr) ${within(rest * 0.474, 290, 378)}px`;
 }
 
 type Keys = { space: () => void; move: (d: -1 | 1, big: boolean, alt: boolean) => void; cut: (d: -1 | 1) => void; wipe: () => void; ends: (d: -1 | 1) => void };

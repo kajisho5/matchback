@@ -1,13 +1,31 @@
-<p align="center"><img src="docs/logo/icon.svg" width="128" alt=""></p>
-<h1 align="center">matchback</h1>
-<p align="center">Keep the live switching. Swap in the cameras' own recordings.</p>
-<p align="center"><a href="https://github.com/kajisho5/matchback/releases/latest">Download</a>　<a href="README.md">日本語</a></p>
+<p align="center"><img src="brand/app-icon.svg" width="128" alt="matchback app icon"></p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="brand/logo/matchback-wordmark-white.svg">
+    <img src="brand/logo/matchback-wordmark-black.svg" height="48" alt="matchback">
+  </picture>
+</p>
+
+<p align="center"><b>Keep the live switching. Swap in the cameras' own recordings.</b><br>
+Drop in an ISO recording and the camera originals; get a multicam timeline, matched to the frame, straight into DaVinci Resolve. Free, for Mac and Windows.</p>
+
+<p align="center">
+  <a href="https://github.com/kajisho5/matchback/releases/latest"><b>Download</b></a> ·
+  <a href="README.md">日本語</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/kajisho5/matchback/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/kajisho5/matchback/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/kajisho5/matchback/releases/latest"><img alt="Latest version" src="https://img.shields.io/github/v/release/kajisho5/matchback?label=version&color=111113"></a>
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-111113"></a>
+</p>
+
+![A finished show: the left half is the switcher's recording, the right half the camera original, joined into one picture](docs/images/ready.png)
 
 Drop in the folder your switcher recorded and the original files from your cameras. matchback finds which camera each file came from, lines it up to the frame, and builds a multicam timeline with every cut and angle as it was switched live. One click sends it to DaVinci Resolve Studio; FCPXML and Premiere XML can be written too.
 
 Supported switchers so far: ATEM models that record ISO files with a `.drp`, such as the ATEM Mini Extreme ISO G2.
-
-![A finished show](docs/images/ready.png)
 
 - **No timecode needed.** Sound finds the rough position, pictures settle it to the frame.
 - **Cameras are recognised by what they show.** File names and folders don't matter.

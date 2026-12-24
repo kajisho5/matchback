@@ -22,7 +22,7 @@ const RIGHT: Row[] = [
 export function Start({ over, held }: { over: boolean; held: number }) {
   return (
     <>
-      <div className="grid min-h-0 flex-[482_1_0] grid-cols-2 gap-1.5">
+      <div className="grid min-h-0 flex-1 grid-cols-2 gap-1.5">
         <Drop tab="スイッチャーの収録" act head="いちばん外側のフォルダをドロップ" hint="スイッチャーが作ったままの形で入れてください。" rows={LEFT} foot="いまは、ATEMのISO収録に対応しています。" />
         <Drop tab="カメラの元素材" act={over || held > 0} head={held ? `${held}本を預かりました` : "全カメラぶんをまとめてドロップ"} hint={held ? "スイッチャーの収録を入れると、合わせ始めます。足りないカメラがあれば、続けてドロップできます。" : "名前はそのままで大丈夫です。カメラは自動で見分けます。"} rows={RIGHT} />
       </div>
@@ -43,7 +43,7 @@ function Ghost() {
     return c;
   });
   return (
-    <section className="frame flex-[300_1_0]" aria-hidden="true">
+    <section className="frame h-[min(300px,40.5vh)] flex-none" aria-hidden="true">
       <div className="tabs">
         <div className="tab">タイムライン</div>
       </div>

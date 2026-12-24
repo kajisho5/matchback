@@ -6,12 +6,13 @@ use tauri::Emitter;
 use tauri::{App, Manager, WebviewUrl, WebviewWindowBuilder};
 
 pub fn window(a: &mut App) -> tauri::Result<()> {
+    #[cfg(target_os = "macos")]
+    mac(a)?;
     #[allow(unused_mut)]
     let mut w = WebviewWindowBuilder::new(a, "main", WebviewUrl::default()).title("matchback").inner_size(1440.0, 900.0).min_inner_size(1100.0, 680.0).background_color(tauri::window::Color(8, 8, 9, 255)).theme(Some(tauri::Theme::Dark));
     #[cfg(target_os = "macos")]
     {
         w = w.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
-        mac(a)?;
     }
     let first = !a.path().app_config_dir()?.join(".window-state.json").exists();
     let w = w.build()?;

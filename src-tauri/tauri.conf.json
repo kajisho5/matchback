@@ -25,7 +25,8 @@
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.icns",
-      "icons/icon.ico"
+      "icons/icon.ico",
+      "icons/matchback.icon"
     ],
     "category": "Video",
     "shortDescription": "スイッチャーの収録を、カメラの元素材に差し替える",
