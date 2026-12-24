@@ -72,11 +72,12 @@ jobs:
             [ "$i" = 3 ] && exit 1
             sleep $((i * 40))
           done
-          mkdir -p dist && cp target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe* dist/ && ls -la dist
+          # dist には画面のビルド結果が入るので、配る物は別のフォルダに集める
+          mkdir -p release && cp target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe* release/ && ls -la release
       - uses: actions/upload-artifact@v7
         with:
           name: release-windows
-          path: dist
+          path: release
 
   # Appleシリコンと Intel の両方入りの .app → Developer ID の署名 → Appleの公証 → dmg
   mac:
