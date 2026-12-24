@@ -7,6 +7,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 /// 音合わせに使う周波数。声や楽器の主な帯域が残る最低限。
@@ -16,6 +17,13 @@ pub const PIC: (usize, usize) = (64, 32);
 pub const PIX: usize = PIC.0 * PIC.1;
 /// 上下8%は、カメラの表示（残量や時刻など）が乗ることがあるので見ない
 const CROP: &str = "crop=iw:trunc(ih*0.84/2)*2:0:trunc(ih*0.08/2)*2";
+
+/// インターレースの素材で、先に映る側の走査線
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Field {
+    Top,
+    Bottom,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Media {
@@ -32,9 +40,14 @@ pub struct Media {
     pub codec: String,
     /// コマの間隔がそろっていない（スマホなど）
     pub uneven: bool,
-    pub interlaced: bool,
+    /// インターレースなら、先に映る側
+    pub field: Option<Field>,
     /// ファイルの頭から、映像の最初のコマまでの秒
     pub lead: f64,
+    /// ファイルの頭に書いてある時刻
+    pub zero: f64,
+    /// 索引のない形式（MTSなど）で、狙った所から何秒手前から読めばよいか
+    pub run_up: Option<f64>,
 }
 
 impl Media {
@@ -48,6 +61,10 @@ impl Media {
     pub fn start(&self) -> i64 {
         let Some(tc) = &self.tc else { return 0 };
         Clock::new(self.rate, tc.contains(';')).frame(tc).unwrap_or(0)
+    }
+    /// 絵を比べるときの細かさ（1秒あたり）。インターレースは、1コマに入った2つの瞬間を別々に見る
+    pub fn moments(&self) -> f64 {
+        self.rate.fps() * if self.field.is_some() { 2.0 } else { 1.0 }
     }
     pub fn drop(&self) -> bool {
         self.tc.as_ref().is_some_and(|t| t.contains(';'))
@@ -96,7 +113,12 @@ pub fn probe(path: &Path) -> Result<Media> {
         (Some(a), Some(b)) if a - b > 0.0 && a - b < 10.0 => a - b,
         _ => 0.0,
     };
-    let field = v["field_order"].as_str().unwrap_or("progressive");
+    let field = match v["field_order"].as_str() {
+        Some("tt" | "bt") => Some(Field::Top),
+        Some("bb" | "tb") => Some(Field::Bottom),
+        _ => None,
+    };
+    let kind = fmt["format_name"].as_str().unwrap_or("");
     Ok(Media {
         path: path.to_path_buf(),
         seconds: frames as f64 / rate.fps(),
@@ -108,9 +130,22 @@ pub fn probe(path: &Path) -> Result<Media> {
         audio: streams.iter().filter(|s| s["codec_type"] == "audio").map(|s| num(&s["channels"]).unwrap_or(0.0) as u32).filter(|n| *n > 0).collect(),
         codec: v["codec_name"].as_str().unwrap_or("").to_string(),
         uneven,
-        interlaced: !matches!(field, "progressive" | "unknown"),
+        field,
         lead,
+        zero: start(fmt).unwrap_or(0.0),
+        run_up: matches!(kind, "mpegts" | "mpeg").then(|| run_up(path)),
     })
+}
+
+/// MTSなどは、頼んだ所から次のキーフレームまで絵が出ない。キーフレームの間隔より長く手前から読む。
+fn run_up(path: &Path) -> f64 {
+    let mut c = ffprobe();
+    c.args(["-select_streams", "v:0", "-read_intervals", "%+12", "-show_entries", "packet=pts_time,flags", "-of", "csv=p=0"]).arg(path);
+    let raw = read_all(c, &Stop::default()).unwrap_or_default();
+    let mut keys: Vec<f64> = String::from_utf8_lossy(&raw).lines().filter_map(|l| l.split_once(',')).filter(|(_, f)| f.starts_with('K')).filter_map(|(t, _)| t.parse().ok()).collect();
+    keys.sort_by(f64::total_cmp);
+    let gap = keys.windows(2).map(|w| w[1] - w[0]).fold(0.0, f64::max);
+    if gap > 0.0 { gap * 1.5 + 0.5 } else { 12.0 }
 }
 
 /// 音を頭から順に読む。`each` には、全チャンネルを並べた1かたまり（[ch0, ch1, … の繰り返し]）が届く。
@@ -151,7 +186,7 @@ pub type Pictures = Arc<Vec<u8>>;
 /// 同じ所を何度も読まないための控え。
 #[derive(Default)]
 pub struct Album {
-    seen: Mutex<HashMap<(PathBuf, i64, i64), Pictures>>,
+    seen: Mutex<HashMap<(PathBuf, i64, i64, i64), Pictures>>,
 }
 
 /// 大きい絵は、パソコンに付いている再生用の回路に手伝わせる（MacとWindows）
@@ -159,32 +194,71 @@ pub fn fast(m: &Media) -> &'static [&'static str] {
     if cfg!(any(target_os = "macos", windows)) && m.size.0 > 2000 { &["-hwaccel", "auto"] } else { &[] }
 }
 
-/// 頭から何秒の所を読めば、first コマ目から始まるか
-pub fn seek(m: &Media, first: i64) -> Option<String> {
-    (first > 0).then(|| format!("{:.6}", m.lead + (first as f64 - 0.5) / m.rate.fps()))
+/// 素材を入力に足し、first コマ目から読み始めさせる。返すのは、いちばん先に通すフィルター。
+pub fn open_at(c: &mut Command, m: &Media, first: i64) -> String {
+    // 半コマ手前を頼むと、時刻の目盛りが1コマしかない形式（MXF）で、1つ前のコマが混ざることがある
+    let at = m.lead + (first as f64 - 0.3) / m.rate.fps();
+    let mut skip = String::new();
+    match m.run_up {
+        _ if first <= 0 => {}
+        None => drop(c.args(["-ss", &format!("{at:.6}")])),
+        Some(up) => {
+            c.args(["-copyts", "-noaccurate_seek"]);
+            if at > up {
+                c.args(["-ss", &format!("{:.6}", at - up)]);
+            }
+            skip = format!("select='gte(t,{:.6})',", m.zero + at);
+        }
+    }
+    c.arg("-i").arg(&m.path);
+    skip
+}
+
+const SMALL: &str = "scale=64:32:flags=area,format=gray";
+
+/// 絵合わせに使う小さい白黒の絵。インターレースは、先に映る側だけを見る（2つの瞬間が混ざらないように）
+fn small(m: &Media) -> String {
+    let field = match m.field {
+        Some(Field::Top) => "field=top,",
+        Some(Field::Bottom) => "field=bottom,",
+        None => "",
+    };
+    format!("{field}{CROP},{SMALL}")
 }
 
 impl Album {
     /// first コマ目から count コマを、小さい白黒で読む。端で足りなければ読めたぶんだけ返す。
     pub fn pictures(&self, m: &Media, first: i64, count: i64, stop: &Stop) -> Result<Pictures> {
+        let count = count.min(m.frames - first.max(0));
+        self.read(m, first.max(0), count, 0, false, stop)
+    }
+
+    /// first 番目の瞬間から count 個を読む。インターレースでなければ、コマと同じ。
+    pub fn moments(&self, m: &Media, first: i64, count: i64, stop: &Stop) -> Result<Pictures> {
+        if m.field.is_none() {
+            return self.pictures(m, first, count, stop);
+        }
         let first = first.max(0);
-        let count = count.min(m.frames - first);
+        let count = count.min(m.frames * 2 - first);
+        self.read(m, first / 2, count, first % 2, true, stop)
+    }
+
+    /// first コマ目から読み、頭の skip 枚を捨てて count 枚を返す。split なら、1コマを2つの瞬間に分ける
+    fn read(&self, m: &Media, first: i64, count: i64, skip: i64, split: bool, stop: &Stop) -> Result<Pictures> {
         if count <= 0 {
             return Ok(Arc::default());
         }
-        let key = (m.path.clone(), first, count);
+        let key = (m.path.clone(), first, count, skip + 2 * i64::from(split));
         if let Some(p) = self.seen.lock().unwrap().get(&key) {
             return Ok(p.clone());
         }
+        let look = if split { format!("separatefields,{CROP},{SMALL}") } else { small(m) };
         let read = |hw: &[&str]| -> Result<Vec<u8>> {
             let mut c = ffmpeg();
             c.args(hw).args(["-threads", "2"]);
-            if let Some(s) = seek(m, first) {
-                c.args(["-ss", &s]);
-            }
-            c.arg("-i").arg(&m.path);
-            c.args(["-map", "0:v:0", "-frames:v", &count.to_string(), "-fps_mode", "passthrough"]);
-            c.args(["-vf", &format!("{CROP},scale={}:{}:flags=area,format=gray", PIC.0, PIC.1), "-f", "rawvideo", "-"]);
+            let cut = open_at(&mut c, m, first);
+            c.args(["-map", "0:v:0", "-frames:v", &(skip + count).to_string(), "-fps_mode", "passthrough"]);
+            c.args(["-vf", &format!("{cut}{look}"), "-f", "rawvideo", "-"]);
             read_all(c, stop)
         };
         let hw = fast(m);
@@ -192,6 +266,7 @@ impl Album {
         if out.is_empty() && !hw.is_empty() {
             out = read(&[])?;
         }
+        out.drain(..(skip as usize * PIX).min(out.len()));
         out.truncate(out.len() / PIX * PIX);
         let out = Arc::new(out);
         let mut seen = self.seen.lock().unwrap();
@@ -207,7 +282,7 @@ impl Album {
         let mut c = ffmpeg();
         c.args(fast(m)).arg("-i").arg(&m.path);
         c.args(["-map", "0:v:0", "-fps_mode", "passthrough"]);
-        c.args(["-vf", &format!("framestep={step},{CROP},scale={}:{}:flags=area,format=gray", PIC.0, PIC.1), "-f", "rawvideo", "-"]);
+        c.args(["-vf", &format!("framestep={step},{}", small(m)), "-f", "rawvideo", "-"]);
         let mut run = Running::start(c)?;
         let mut out = Vec::new();
         let mut buf = vec![0u8; PIX * 32];

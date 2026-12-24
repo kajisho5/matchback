@@ -157,7 +157,7 @@ fn file(d: &Desk, f: &File) -> FileView {
             _ => found.map(|x| x.note.clone()).unwrap_or_default(),
         },
         used: f.used,
-        info: f.media.as_ref().map(|m| Info { width: m.size.0, height: m.size.1, num: m.rate.num, den: m.rate.den, seconds: m.seconds, sound: m.channels() > 0, uneven: m.uneven, interlaced: m.interlaced, tc: m.tc.clone() }),
+        info: f.media.as_ref().map(|m| Info { width: m.size.0, height: m.size.1, num: m.rate.num, den: m.rate.den, seconds: m.seconds, sound: m.channels() > 0, uneven: m.uneven, interlaced: m.field.is_some(), tc: m.tc.clone() }),
         span: placed.as_ref().map(|(x, s)| span(x, s)),
         shift: f.shift,
         points: found.map_or(0, |x| x.hits.len()),

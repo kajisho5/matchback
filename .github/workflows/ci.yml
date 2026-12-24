@@ -66,6 +66,11 @@ jobs:
         run: |
           target/release/matchback-cli "tests/show/work/media/TESTSHOW 1224" "tests/show/work/media/カメラ素材" --json answer.json
           python3 tests/show/check_plan.py answer.json
+      - name: 実際のカメラの形式（MXF、MTS、HEVC 10bit）に替えて、もう一度突き合わせる
+        run: |
+          tests/show/formats.sh
+          target/release/matchback-cli "tests/show/work/media/TESTSHOW 1224" "tests/show/work/formats/カメラ素材" --json formats.json
+          python3 tests/show/check_plan.py formats.json
       - uses: actions/upload-artifact@v7
         with:
           name: show

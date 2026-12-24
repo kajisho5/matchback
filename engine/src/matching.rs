@@ -247,11 +247,11 @@ impl<'a> Matcher<'a> {
             return Ok(None);
         }
         let iso = self.album.pictures(&p.media, i, LOOK, &self.stop)?;
-        let (at, fo) = (k as f64 / self.fps, m.rate.fps());
+        let (at, fo) = (k as f64 / self.fps, m.moments());
         let first = ((at + lag - reach) * fo).floor() as i64 - 1;
         let need = ((LOOK as f64 / self.fps + 2.0 * reach) * fo).ceil() as i64 + 3;
         let lo = first.max(0);
-        let pic = self.album.pictures(m, lo, need - (lo - first), &self.stop)?;
+        let pic = self.album.moments(m, lo, need - (lo - first), &self.stop)?;
         Ok(compare(&iso, at, self.fps, Strip { pic: &pic, first: lo, fps: fo }, lag, reach))
     }
 
@@ -403,8 +403,10 @@ fn sound_only(p: &std::path::Path) -> Option<Media> {
         audio: vec![ch.parse().ok()?],
         codec: String::new(),
         uneven: false,
-        interlaced: false,
+        field: None,
         lead: 0.0,
+        zero: 0.0,
+        run_up: None,
     })
 }
 
@@ -497,7 +499,7 @@ mod tests {
     use crate::timecode::Rate;
 
     fn found(hits: Vec<(f64, f64)>) -> Found {
-        let media = Media { path: "a.mov".into(), seconds: 600.0, rate: Rate { num: 60000, den: 1001 }, frames: 36000, counted: true, size: (1920, 1080), tc: None, audio: vec![], codec: "h264".into(), uneven: false, interlaced: false, lead: 0.0 };
+        let media = Media { path: "a.mov".into(), seconds: 600.0, rate: Rate { num: 60000, den: 1001 }, frames: 36000, counted: true, size: (1920, 1080), tc: None, audio: vec![], codec: "h264".into(), uneven: false, field: None, lead: 0.0, zero: 0.0, run_up: None };
         let mut f = Found::new(media);
         f.camera = Some(1);
         f.hits = hits.into_iter().map(|(at, lag)| Hit { at, lag, score: 0.99, second: 0.5, motion: 5.0 }).collect();

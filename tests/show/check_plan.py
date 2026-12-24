@@ -11,12 +11,15 @@ from collections import Counter
 
 import world as w
 
-name = lambda p: re.split(r"[\\/]", p)[-1]
+# 形式だけを替えた素材（formats.sh）も、同じ正解で確かめられるように、拡張子を外して比べる
+name = lambda p: re.split(r"[\\/]", p)[-1].rsplit(".", 1)[0]
+# インターレースの形式は、1コマに2つの瞬間が入る
+INTERLACED = re.compile(r"\.(MXF|MTS)$", re.I)
 
 
 def verify(d, show=print):
     bad = 0
-    truth = {f[0]: c for c, v in w.CAMS.items() for f in v["files"]}
+    truth = {name(f[0]): c for c, v in w.CAMS.items() for f in v["files"]}
     for f in d["found"]:
         n = name(f["media"]["path"])
         if f["camera"] != truth[n] or f["status"] != "matched":
@@ -30,11 +33,11 @@ def verify(d, show=print):
     got = [(c["start"], c["angle"]) for c in plan["cuts"]]
     show(f"切り替え {len(got)}か所: {'全部一致' if got == want else '不一致'}")
     bad += got != want
-    first = {f[0]: f[1] for c in w.CAMS for f in w.recorded(c)}
-    last = {f[0]: f[2] for c in w.CAMS for f in w.recorded(c)}
+    first = {name(f[0]): f[1] for c in w.CAMS for f in w.recorded(c)}
+    last = {name(f[0]): f[2] for c in w.CAMS for f in w.recorded(c)}
     air_plan = w.on_air()
     for cam, spec in w.CAMS.items():
-        half = spec["half"]
+        half = spec["half"] or any(INTERLACED.search(p["path"]) for p in plan["angles"][str(cam)]["pieces"] if p["kind"] == "original")
         fps = 30000 / 1001 if half else w.F
         on = {k for k, (a, b, _) in enumerate(air_plan) if cam in (a, b)}
         diff, air, hole, must, at = Counter(), Counter(), 0, 0, 0
@@ -45,7 +48,7 @@ def verify(d, show=print):
             at = p["end"]
             for k in range(p["start"], p["end"]):
                 t = w.seen(cam, k)
-                have = any(first[f[0]] <= t < last[f[0]] for f in w.recorded(cam))
+                have = any(first[name(f[0])] <= t < last[name(f[0])] for f in w.recorded(cam))
                 if p["kind"] == "iso":
                     hole += 1
                     must += not have

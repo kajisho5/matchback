@@ -72,11 +72,8 @@ impl Reel {
     fn open(m: &Media, key: &str, first: i64, (w, h): (u32, u32)) -> Option<Reel> {
         let mut c = ffmpeg();
         c.args(media::fast(m));
-        if let Some(s) = media::seek(m, first) {
-            c.args(["-ss", &s]);
-        }
-        c.arg("-i").arg(&m.path);
-        c.args(["-map", "0:v:0", "-fps_mode", "passthrough", "-vf", &fit(m, w, h), "-c:v", "mjpeg", "-q:v", "5", "-f", "mpjpeg", "-flush_packets", "1", "-"]);
+        let skip = media::open_at(&mut c, m, first);
+        c.args(["-map", "0:v:0", "-fps_mode", "passthrough", "-vf", &format!("{skip}{}", fit(m, w, h)), "-c:v", "mjpeg", "-q:v", "5", "-f", "mpjpeg", "-flush_packets", "1", "-"]);
         let mut run = Running::start(c).ok()?;
         let pipe = BufReader::with_capacity(1 << 17, run.take_out());
         Some(Reel { key: key.into(), next: first, now: vec![], pipe, _run: run })

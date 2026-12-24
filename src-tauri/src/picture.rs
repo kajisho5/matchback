@@ -120,7 +120,7 @@ pub fn media_of(d: &Desk, key: &str) -> Option<Media> {
 
 /// 枠に収め、余りは黒で埋める。ハイビジョン以上は、色の決まりを放送用（BT.709）として読む
 pub fn fit(m: &Media, w: u32, h: u32) -> String {
-    let field = if m.interlaced { "bwdif=mode=send_frame," } else { "" };
+    let field = if m.field.is_some() { "bwdif=mode=send_frame," } else { "" };
     let matrix = if m.size.1 >= 720 { "in_color_matrix=bt709:" } else { "" };
     format!(
         "{field}scale='trunc(iw*sar/2)*2':ih,setsar=1,scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2:{matrix}out_color_matrix=bt601:out_range=full:flags=bilinear,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,format=yuvj420p"
@@ -132,11 +132,8 @@ fn frame(m: &Media, frame: i64, w: u32, h: u32) -> Option<Vec<u8>> {
     let read = |hw: &[&str]| {
         let mut c = ffmpeg();
         c.args(hw);
-        if let Some(s) = media::seek(m, frame) {
-            c.args(["-ss", &s]);
-        }
-        c.arg("-i").arg(&m.path);
-        c.args(["-map", "0:v:0", "-frames:v", "1", "-vf", &fit(m, w, h), "-c:v", "mjpeg", "-q:v", "3", "-f", "image2pipe", "-"]);
+        let skip = media::open_at(&mut c, m, frame);
+        c.args(["-map", "0:v:0", "-frames:v", "1", "-vf", &format!("{skip}{}", fit(m, w, h)), "-c:v", "mjpeg", "-q:v", "3", "-f", "image2pipe", "-"]);
         read_all(c, &Stop::default()).ok().filter(|b| !b.is_empty())
     };
     let hw = media::fast(m);
