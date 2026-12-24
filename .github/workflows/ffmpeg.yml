@@ -1,0 +1,40 @@
+# アプリに同梱する ffmpeg と ffprobe を作る。作り方が変わらない間は、前に作った物を使う。
+name: ffmpeg
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: mac-arm64, os: macos-15 }
+          - { target: mac-x64, os: macos-15 }
+          - { target: win-x64, os: ubuntu-24.04 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        id: cache
+        with:
+          path: out
+          key: ffmpeg-${{ matrix.target }}-${{ hashFiles('tools/ffmpeg/build.sh') }}
+      - name: 道具
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          if [ "${{ runner.os }}" = macOS ]; then brew install nasm; else sudo apt-get update && sudo apt-get install -y nasm gcc-mingw-w64-x86-64 libz-mingw-w64-dev; fi
+      - name: 作る
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: tools/ffmpeg/build.sh ${{ matrix.target }} out
+      - name: OSに付いてくる物だけで動くか
+        if: runner.os == 'macOS'
+        run: |
+          if otool -L out/ffmpeg out/ffprobe | tail -n +2 | grep -vE '^\S|^\s+(/usr/lib/|/System/Library/)'; then echo "::error::OSに無いライブラリにつながっています"; exit 1; fi
+          file out/ffmpeg out/ffprobe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ffmpeg-${{ matrix.target }}
+          path: out

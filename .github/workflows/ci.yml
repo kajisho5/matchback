@@ -1,0 +1,125 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  # 計算と画面の決まりごと
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - run: cargo test --locked -p matchback-engine
+      - run: cargo clippy --locked -p matchback-engine --all-targets -- -D clippy::correctness -D clippy::suspicious -D clippy::perf
+
+  # 正解の分かっている架空の本番を作り、合わせた答えを1コマずつ突き合わせる
+  show:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        id: cache
+        with:
+          path: tests/show/work/media
+          key: show-half-${{ hashFiles('tests/show/world.py', 'tests/show/make_*.py', 'tests/show/scene.*', 'tests/show/build.sh') }}
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: 架空の本番を作る
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          SHOW_SCALE: "0.5"
+        run: |
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install numpy scipy opencv-python-headless pyopenjtalk
+          PATH=/tmp/venv/bin:$PATH tests/show/build.sh
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked -p matchback-engine
+      - name: 合わせて、正解と突き合わせる
+        run: |
+          target/release/matchback-cli "tests/show/work/media/TESTSHOW 1224" "tests/show/work/media/カメラ素材" --json answer.json
+          python3 tests/show/check_plan.py answer.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: show
+          path: tests/show/work/media
+          retention-days: 3
+          compression-level: 0
+
+  ffmpeg:
+    uses: ./.github/workflows/ffmpeg.yml
+
+  # できたアプリをMacとWindowsで開き、同じ本番を合わせさせる
+  app:
+    needs: [show, ffmpeg]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, target: universal-apple-darwin, bundles: app, app: target/universal-apple-darwin/release/bundle/macos/matchback.app/Contents/MacOS/matchback }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, bundles: nsis, app: target/x86_64-pc-windows-msvc/release/matchback.exe }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: ffmpeg-*
+          path: ffmpeg
+      - uses: actions/download-artifact@v8
+        with:
+          name: show
+          path: media
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - run: npm ci
+      - run: tools/sidecars.sh ${{ matrix.target }} ffmpeg
+      - run: python3 tools/licenses.py src-tauri/resources/licenses.txt
+      - run: npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+      - name: 開いて、合わせさせる
+        run: python3 tests/app/run.py "${{ matrix.app }}" media shots
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: shots-${{ runner.os }}
+          path: shots
+      - name: まとめる
+        run: |
+          mkdir -p built
+          if [ "${{ runner.os }}" = macOS ]; then ditto -c -k --keepParent target/universal-apple-darwin/release/bundle/macos/matchback.app built/matchback.app.zip; else cp target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe built/; fi
+          ls -la built
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app-${{ runner.os }}
+          path: built
+          retention-days: 7
