@@ -1,73 +1,72 @@
-import { useEffect, useRef } from "react";
-import type { SendProblem, Trouble } from "../api";
-import { api } from "../api";
-import type { Act } from "../next";
-
-type Say = { title: string; body?: React.ReactNode; buttons: { label: string; go?: boolean; run: () => void }[] };
-
-const RESOLVE_IMPORT = "DaVinciの「ファイル」メニューから「読み込み」＞「タイムライン」と進んで、そのファイルを選びます。";
+import { useEffect, useState } from "react";
+import icon from "../../brand/app-icon.svg";
+import type { SendProblem, Trouble, View } from "../api";
+import { api, usePrefs } from "../api";
+import { Icon } from "../icons";
+import type { Do } from "../next";
+import { said, t } from "../words";
+import { Dialog, type Say } from "./Dialog";
 
 /** 送れなかった理由と、直し方 */
-function sending(p: SendProblem, act: (a: Act) => void, close: () => void, open: (name: string) => void): Say {
-  const again = { label: "もう一度送る", go: true, run: () => (close(), act("send")) };
-  const file = { label: "ファイルに書き出す…", run: () => (close(), act("fcpxml")) };
-  const shut = { label: "閉じる", run: close };
+function sending(p: SendProblem, act: (a: Do) => void, close: () => void, open: (name: string) => void): Say {
+  const w = t.dialog;
+  const again = { label: w.retry, go: true, run: () => (close(), act("send")) };
+  const file = { label: w.file, run: () => (close(), act("fcpxml")) };
+  const shut = { label: t.close, run: close };
   switch (p.why) {
     case "refused":
       return {
-        title: "DaVinciが、外からの指示を受け付けない設定です",
+        title: w.refused,
         body: (
           <>
-            <p>DaVinciで次の設定を変えて保存してから、もう一度送ってください。</p>
+            <p>{w.refusedBody}</p>
             <div className="mt-4 rounded-[7px] bg-bar px-4 py-3 leading-6">
-              環境設定<Sep />
-              システム
-              <Sep />
-              一般
+              {w.path.map((x, i) => (
+                <span key={x}>
+                  {i > 0 && <span className="mx-2 text-sub">›</span>}
+                  {x}
+                </span>
+              ))}
               <div className="flex gap-4">
-                <span className="text-sub">外部スクリプトに使用</span>
-                <span className="font-semibold">ローカル</span>
+                <span className="text-sub">{w.setting}</span>
+                <span className="font-semibold">{w.value}</span>
               </div>
             </div>
-            <p className="hint mt-3">無料のDaVinciは、外からの指示を受け付けません。ファイルに書き出してください。{RESOLVE_IMPORT}</p>
+            <p className="hint mt-3">{[w.refusedFree, w.importHint].join(t.gap)}</p>
           </>
         ),
         buttons: [shut, file, again],
       };
     case "missing":
-      return { title: "このパソコンにDaVinci Resolveが見つかりません", body: <p>ファイルに書き出すと、ほかのパソコンのDaVinciでも読み込めます。{RESOLVE_IMPORT}</p>, buttons: [shut, { ...file, go: true }] };
+      return { title: w.missing, body: <p>{[w.missingBody, w.importHint].join(t.gap)}</p>, buttons: [shut, { ...file, go: true }] };
     case "quit":
-      return { title: "送っている途中で、DaVinciが閉じました", body: <p>DaVinciから案内が出ていれば、先に閉じてください。もう一度送ると、DaVinciを開くところから始めます。</p>, buttons: [shut, again] };
+      return { title: w.quit, body: <p>{w.quitBody}</p>, buttons: [shut, again] };
     case "stuck":
-      return { title: "DaVinciが、起動の途中で止まっています", body: <p>DaVinciの画面に案内が出ていないかを見てください。編集の画面か、プロジェクトの一覧が出たら、もう一度送ってください。</p>, buttons: [shut, file, again] };
+      return { title: w.stuck, body: <p>{w.stuckBody}</p>, buttons: [shut, file, again] };
     case "changed":
-      return {
-        title: p.now ? `DaVinciで開いているプロジェクトが「${p.now}」に変わっています` : "DaVinciで、足す先のプロジェクトが開いていません",
-        body: <p>{p.now ? "このまま送ると、いま開いているほうに足します。" : "このまま送ると、新しいプロジェクトを作ります。"}</p>,
-        buttons: [shut, again],
-      };
+      return { title: w.changed(p.now), body: <p>{w.changedBody(p.now)}</p>, buttons: [shut, again] };
     case "unsaved":
-      return { title: "DaVinciに、まだ保存していないプロジェクトがあります", body: <p>新しいプロジェクトに切り替えると、そちらの作業が消えるおそれがあります。DaVinciで保存してから、もう一度送ってください。</p>, buttons: [shut, again] };
+      return { title: w.unsaved, body: <p>{w.unsavedBody}</p>, buttons: [shut, again] };
     case "cannot_save":
-      return { title: `DaVinciで「${p.project}」を保存できませんでした`, body: <p>切り替える前に保存しようとしましたが、DaVinciが受け付けませんでした。DaVinciで保存できるかを確かめてから、もう一度送ってください。</p>, buttons: [shut, again] };
+      return { title: w.cannotSave(p.project), body: <p>{w.cannotSaveBody}</p>, buttons: [shut, again] };
     case "cannot_open":
       return {
-        title: "DaVinciが開けない素材があります",
+        title: w.cannotOpen,
         body: (
           <>
             <Names names={p.files} open={(n) => (close(), open(n))} />
-            <p className="mt-3">「この素材を使う」の印を外すと、そこは収録のままで送れます。</p>
+            <p className="mt-3">{w.cannotOpenBody}</p>
           </>
         ),
-        buttons: [shut, { label: "その素材を選ぶ", go: true, run: () => (close(), open(p.files[0])) }],
+        buttons: [shut, { label: w.cannotOpenGo, go: true, run: () => (close(), open(p.files[0])) }],
       };
     default:
       return {
-        title: "DaVinciに送れませんでした",
+        title: w.failed,
         body: p.why === "failed" && (
           <>
-            {p.project && <p>送り先は「{p.project}」です。途中までできた物は、片付けてあります。</p>}
-            <p className="mt-3 text-sub">DaVinciの返事：{p.detail}</p>
+            {p.project && <p>{w.failedBody(p.project)}</p>}
+            <p className="mt-3 text-sub">{w.answer(said(p.detail))}</p>
           </>
         ),
         buttons: [shut, file, again],
@@ -81,87 +80,166 @@ function Names({ names, open }: { names: string[]; open: (name: string) => void 
     <ul className="rounded-[7px] bg-bar px-2 py-2 leading-6">
       {names.slice(0, 8).map((n) => (
         <li key={n}>
-          <button type="button" className="tap w-full truncate px-2" title="この素材を選ぶ" onClick={() => open(n)}>
+          <button type="button" className="tap w-full truncate px-2" title={t.dialog.pick} onClick={() => open(n)}>
             {n}
           </button>
         </li>
       ))}
-      {names.length > 8 && <li className="px-2 text-sub">ほか{names.length - 8}本</li>}
+      {names.length > 8 && <li className="px-2 text-sub">{t.dialog.more(names.length - 8)}</li>}
     </ul>
   );
 }
 
-const Sep = () => <span className="mx-2 text-sub">›</span>;
-
-export function TroubleDialog({ trouble, act, open = () => {} }: { trouble: Trouble; act: (a: Act) => void; open?: (name: string) => void }) {
+export function TroubleDialog({ trouble, act, open = () => {} }: { trouble: Trouble; act: (a: Do) => void; open?: (name: string) => void }) {
+  const w = t.dialog;
   const close = api.closeTrouble;
-  const say: Say =
-    trouble.kind === "send"
-      ? sending(trouble.detail, act, close, open)
-      : {
-          title: { show: "スイッチャーの収録を読めませんでした", prepare: "合わせる準備ができませんでした", export: "書き出せませんでした", update: "新しいバージョンを入れられませんでした", newest: "いまのバージョンが、いちばん新しい物です" }[trouble.kind],
-          body: <p>{trouble.kind === "update" ? `あとでもう一度試してください。いまのバージョンは、このまま使えます。（${trouble.detail}）` : trouble.kind === "newest" ? `バージョン${trouble.detail}です。` : trouble.detail}</p>,
-          buttons: trouble.kind === "show" ? [{ label: "閉じる", run: close }, { label: "フォルダを選ぶ…", go: true, run: () => (close(), act("pick")) }] : [{ label: "閉じる", go: true, run: close }],
-        };
-  return <Dialog say={say} close={close} />;
+  const shut = { label: t.close, go: true, run: close };
+  const pick = [{ label: t.close, run: close }, { label: t.next.choose, go: true, run: () => (close(), act("pick")) }];
+  const say = (): Say => {
+    switch (trouble.kind) {
+      case "send":
+        return sending(trouble.detail, act, close, open);
+      case "show":
+        return { title: w.show, body: <p>{said(trouble.detail)}</p>, buttons: pick };
+      case "empty":
+        return { title: w.empty, body: <p>{w.emptyBody}</p>, buttons: pick };
+      case "update":
+        return { title: w.update, body: <p>{w.updateBody(trouble.detail)}</p>, buttons: [shut] };
+      case "newest":
+        return { title: w.newest, body: <p>{w.newestBody(trouble.detail)}</p>, buttons: [shut] };
+      default:
+        return { title: w[trouble.kind], body: <p>{said(trouble.detail)}</p>, buttons: [shut] };
+    }
+  };
+  return <Dialog say={say()} close={close} />;
 }
 
 /** 書き出せたことと、読み込み方 */
 export function WroteDialog({ kind, path, close }: { kind: "premiere" | "fcpxml"; path: string; close: () => void }) {
+  const w = t.dialog;
   const say: Say = {
-    title: "書き出しました",
+    title: w.wrote,
     body: (
       <>
-        <button type="button" className="tap -mx-2 max-w-full truncate px-2 font-mono text-[12px] text-sub" title={`${path}\n押すと、このファイルの場所を開きます`} onClick={() => api.reveal(path)}>
+        <button type="button" className="tap -mx-2 max-w-full truncate px-2 font-mono text-[12px] text-sub" title={`${path}\n${w.wroteHint}`} onClick={() => api.reveal(path)}>
           {path}
         </button>
-        <p className="mt-3">{kind === "premiere" ? "Premiereの「ファイル」メニューから「読み込み」を選んで、このファイルを開きます。マルチカムのシーケンスと、カメラを段に分けたシーケンスの2つが入っています。" : RESOLVE_IMPORT}</p>
-        <p className="hint mt-3">素材のファイルは動かさないでください。動かすと、編集ソフトで素材が見つからなくなります。</p>
+        <p className="mt-3">{kind === "premiere" ? w.wrotePremiere : w.importHint}</p>
+        <p className="hint mt-3">{w.wroteKeep}</p>
       </>
     ),
-    buttons: [{ label: "場所を開く", run: () => (api.reveal(path), close()) }, { label: "閉じる", go: true, run: close }],
+    buttons: [{ label: w.reveal, run: () => (api.reveal(path), close()) }, { label: t.close, go: true, run: close }],
   };
   return <Dialog say={say} close={close} />;
 }
 
-/** 決まっていない素材を残したまま送るとき */
+/** 要確認の素材を残したまま送るとき */
 export function AnywayDialog({ names, close, send, open }: { names: string[]; close: () => void; send: () => void; open: (name: string) => void }) {
   const say: Say = {
-    title: "決まっていない素材は、スイッチャーの収録のままになります",
+    title: t.dialog.anyway,
     body: <Names names={names} open={(n) => (close(), open(n))} />,
-    buttons: [{ label: "やめる", run: close }, { label: "このまま送る", go: true, run: () => (close(), send()) }],
+    buttons: [{ label: t.cancel, run: close }, { label: t.dialog.anywayGo, go: true, run: () => (close(), send()) }],
   };
   return <Dialog say={say} close={close} />;
 }
 
-function Dialog({ say, close }: { say: Say; close: () => void }) {
-  const box = useRef<HTMLDialogElement>(null);
-  const go = useRef<HTMLButtonElement>(null);
+/** 閉じる、終わる、別の物を開く前に、送信と、保存していない変更をどうするかを聞く */
+export function LeaveDialog({ view, name, save, go, cancel }: { view: View; name: string; save: () => Promise<boolean>; go: () => void; cancel: () => void }) {
+  const w = t.dialog;
+  const [sure, setSure] = useState(false);
+  const busy = view.sending !== null && !sure;
+  const dirty = view.project?.dirty === true;
   useEffect(() => {
-    const d = box.current!;
-    if (!d.open) d.showModal();
-    go.current?.focus({ preventScroll: true });
-  }, []);
-  return (
-    <dialog
-      ref={box}
-      aria-label={say.title}
-      className="m-auto w-[600px] rounded-[10px] border border-line bg-panel p-6 leading-[1.5] text-text shadow-[0_16px_48px_rgb(0_0_0/0.6)] backdrop:bg-black/60"
-      onCancel={(e) => {
-        e.preventDefault();
-        close();
-      }}
-      onKeyDown={(e) => e.stopPropagation()}
-    >
-      <h2 className="mb-2 text-[15px] font-semibold">{say.title}</h2>
-      {say.body}
-      <div className="mt-6 flex justify-end gap-2">
-        {say.buttons.map((b) => (
-          <button key={b.label} ref={b.go ? go : undefined} type="button" className={`btn big ${b.go ? "go" : ""}`} onClick={b.run}>
-            {b.label}
-          </button>
-        ))}
+    if (!busy && !dirty) go();
+  }, [busy, dirty]); // eslint-disable-line
+  if (busy) return <Dialog key="busy" close={cancel} say={{ title: w.leave, body: <p>{w.leaveBody}</p>, buttons: [{ label: t.cancel, run: cancel }, { label: w.leaveGo, go: true, run: () => setSure(true) }] }} />;
+  if (!dirty) return null;
+  return <Dialog key="dirty" close={cancel} say={{ title: w.ask(name), body: <p>{w.askBody}</p>, buttons: [{ label: w.dont, left: true, run: go }, { label: t.cancel, run: cancel }, { label: w.save, go: true, run: () => void save() }] }} />;
+}
+
+/** 設定。変えたら、すぐに効く */
+export function SettingsDialog({ close }: { close: () => void }) {
+  const w = t.settings;
+  const prefs = usePrefs();
+  const [size, setSize] = useState<number | null>(null);
+  const measure = () => void api.cacheSize().then(setSize);
+  useEffect(measure, []);
+  const line = "grid grid-cols-[120px_minmax(0,1fr)] items-center gap-x-4 border-t border-line py-3 first:border-0";
+  const say: Say = {
+    title: w.title,
+    body: (
+      <div className="mt-2">
+        <div className={line}>
+          <label htmlFor="lang" className="text-sub">
+            {w.language}
+          </label>
+          <span className="relative w-56">
+            <select id="lang" className="menu" value={prefs.lang} onChange={(e) => api.setPrefs({ ...prefs, lang: e.target.value as typeof prefs.lang })}>
+              <option value="auto">{w.auto}</option>
+              <option value="ja">日本語</option>
+              <option value="en">English</option>
+            </select>
+            <span className="pointer-events-none absolute top-1.5 right-2">
+              <Icon n="down" s={12} />
+            </span>
+          </span>
+        </div>
+        <div className={line}>
+          <span className="text-sub">{w.update}</span>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" className="tick" checked={prefs.check} onChange={(e) => api.setPrefs({ ...prefs, check: e.target.checked })} />
+            {w.check}
+          </label>
+          <span className="col-start-2 mt-2">
+            <button type="button" className="btn" onClick={() => (close(), api.checkUpdate())}>
+              {w.checkNow}
+            </button>
+          </span>
+        </div>
+        <div className={line}>
+          <span className="text-sub">{w.cache}</span>
+          <span className="flex items-center gap-3">
+            <span className="min-w-36">{w.cacheBody(size === null ? "…" : size < 1e6 ? `${Math.ceil(size / 1e3)} KB` : `${(size / 1e6).toFixed(1)} MB`)}</span>
+            <button type="button" className="btn" disabled={!size} title={size ? undefined : t.menu.none} onClick={() => void api.clearCache().then(measure)}>
+              {w.clear}
+            </button>
+          </span>
+        </div>
       </div>
-    </dialog>
-  );
+    ),
+    buttons: [{ label: t.close, go: true, run: close }],
+  };
+  return <Dialog say={say} close={close} />;
+}
+
+export function AboutDialog({ close }: { close: () => void }) {
+  const w = t.about;
+  const [version, setVersion] = useState("");
+  useEffect(() => void api.version().then(setVersion), []);
+  const say: Say = {
+    title: w.title,
+    body: (
+      <div className="mt-3 flex gap-5">
+        <img src={icon} alt="" width={80} height={80} className="h-20 w-20 flex-none" draggable={false} />
+        <div>
+          <p>{w.version(version)}</p>
+          <p className="mt-2">{w.what}</p>
+          <p className="hint mt-2">{w.copyright}</p>
+          <div className="mt-4 flex gap-2">
+            <button type="button" className="btn" onClick={() => api.page("home")}>
+              {w.home}
+            </button>
+            <button type="button" className="btn" onClick={() => api.page("releases")}>
+              {w.releases}
+            </button>
+            <button type="button" className="btn" onClick={api.licenses}>
+              {w.licenses}
+            </button>
+          </div>
+        </div>
+      </div>
+    ),
+    buttons: [{ label: t.close, go: true, run: close }],
+  };
+  return <Dialog say={say} close={close} width={560} />;
 }

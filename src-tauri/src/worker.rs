@@ -33,6 +33,7 @@ pub fn work(app: Arc<Shared>, generation: u64, show: Arc<Show>, stop: Stop) {
                     if d.generation == generation {
                         halt(d);
                         if let trouble::Trouble::Say(s) = e {
+                            crate::log::write(&format!("prepare: {s}"));
                             d.trouble = Some(Trouble::Prepare(s));
                         }
                     }
@@ -57,9 +58,15 @@ pub fn work(app: Arc<Shared>, generation: u64, show: Arc<Show>, stop: Stop) {
                             f.state = State::Waiting;
                             return halt(d);
                         }
-                        Err(trouble::Trouble::Say(s)) => f.state = if f.path.is_file() { State::Failed(s) } else { State::Gone },
+                        Err(trouble::Trouble::Say(s)) => {
+                            crate::log::write(&format!("place {}: {s}", f.name()));
+                            f.state = if f.path.is_file() { State::Failed(s) } else { State::Gone };
+                        }
                     }
                     d.rebuild();
+                    if let Some((f, x)) = d.file(id).and_then(|f| Some((f, f.found.as_ref()?))) {
+                        crate::log::write(&format!("place {}: camera {:?} {:?} {:?} lag {:.4} points {}", f.name(), x.camera, x.how, x.status, x.lag, x.hits.len()));
+                    }
                 });
             }
             Task::Check(id) => {

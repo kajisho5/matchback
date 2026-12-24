@@ -18,7 +18,7 @@ pub fn look(app: &Arc<Shared>, desk: PathBuf) {
     });
 }
 
-pub fn send(app: &Arc<Shared>, to: To, expect: Option<String>, desk: PathBuf) {
+pub fn send(app: &Arc<Shared>, to: To, expect: Option<String>, en: bool, desk: PathBuf) {
     let start = app.change(|d| {
         if d.sending.is_some() {
             return None;
@@ -32,8 +32,19 @@ pub fn send(app: &Arc<Shared>, to: To, expect: Option<String>, desk: PathBuf) {
     let Some((show, plan, stop)) = start else { return };
     let app = app.clone();
     std::thread::spawn(move || {
-        let order = Order { show: &show, plan: &plan, to, expect, desk: &desk };
-        let got = resolve::send(&order, &|s| app.change(|d| d.sending = Some(s)), &stop);
+        let order = Order { show: &show, plan: &plan, to, expect, en, desk: &desk };
+        let told = std::cell::Cell::new(None);
+        let got = resolve::send(
+            &order,
+            &|s| {
+                if told.replace(Some(s)) != Some(s) {
+                    crate::log::write(&format!("send: {s:?}"));
+                }
+                app.change(|d| d.sending = Some(s))
+            },
+            &stop,
+        );
+        crate::log::write(&format!("send: {got:?}"));
         let now = resolve::look(&desk);
         app.change(|d| {
             d.sending = None;

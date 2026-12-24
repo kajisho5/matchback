@@ -20,7 +20,7 @@ export function Typed({ show, value, width, label, hint, put, className = "" }: 
   const [wrong, setWrong] = useState(false);
   if (text === null)
     return (
-      <button type="button" className={`tap h-5 flex-none px-1 ${className}`} style={{ minWidth: width }} aria-label={`${label} ${show}`} title={`押すと、${hint}`} onClick={() => (setText(value), setWrong(false))}>
+      <button type="button" className={`tap h-5 flex-none px-1 ${className}`} style={{ minWidth: width }} aria-label={`${label} ${show}`} title={hint} onClick={() => (setText(value), setWrong(false))}>
         {show}
       </button>
     );
@@ -31,7 +31,7 @@ export function Typed({ show, value, width, label, hint, put, className = "" }: 
       style={{ width }}
       aria-label={label}
       aria-invalid={wrong}
-      title={`${hint}。Enterで決まります`}
+      title={hint}
       spellCheck={false}
       value={text}
       onFocus={(e) => e.target.select()}

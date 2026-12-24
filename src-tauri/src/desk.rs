@@ -6,10 +6,12 @@ use engine::media::Media;
 use engine::plan::{self, Kind, Plan};
 use engine::resolve::{Now, Problem, Sent, Step};
 use engine::tools::Stop;
+use engine::words::Text;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum State {
@@ -22,12 +24,22 @@ pub enum State {
     /// 終わった。合ったか、決められないかは found にある
     Done,
     /// 使えない。その理由
-    Failed(String),
+    Failed(Text),
     /// ファイルが見つからない
     Gone,
 }
 
+impl State {
+    pub fn failed(e: engine::trouble::Trouble) -> State {
+        match e {
+            engine::trouble::Trouble::Say(t) => State::Failed(t),
+            e => State::Failed(Text::same(e.to_string())),
+        }
+    }
+}
+
 /// カメラの元素材1本
+#[derive(Clone)]
 pub struct File {
     pub id: u32,
     pub path: PathBuf,
@@ -107,11 +119,15 @@ pub struct Job {
 #[serde(tag = "kind", content = "detail", rename_all = "snake_case")]
 pub enum Trouble {
     /// 収録フォルダを読めなかった
-    Show(String),
+    Show(Text),
     /// 合わせる準備ができなかった
-    Prepare(String),
+    Prepare(Text),
+    /// 入れた物の中に、動画が無かった
+    Empty,
+    /// プロジェクトファイルを開けない、保存できない
+    Project(Text),
     Send(Problem),
-    Export(String),
+    Export(Text),
     Update(String),
     /// 新しいバージョンは無い。いまのバージョンの番号
     Newest(String),
@@ -132,6 +148,8 @@ pub struct Desk {
     pub opening: bool,
     /// スイッチャーの収録より先に入れられた元素材。収録が入ったら足す
     pub held: Vec<PathBuf>,
+    /// 別の物を開こうとしたが、いまの作業をどうするかを、先に聞く物
+    pub ask: Option<Vec<PathBuf>>,
     pub show: Option<Arc<Show>>,
     pub keep: Keep,
     pub stop: Stop,
@@ -152,9 +170,80 @@ pub struct Desk {
     pub changed: bool,
     pub trouble: Option<Trouble>,
     pub update: Update,
+    /// 開いているプロジェクトファイルと、最後に保存したときの中身
+    pub project: Option<PathBuf>,
+    pub saved: String,
+    /// 取り消すときに戻る所と、やり直すときに進む所
+    past: Vec<Vec<File>>,
+    future: Vec<Vec<File>>,
+    last: Option<(&'static str, u32, Instant)>,
 }
 
 impl Desk {
+    /// 片付けて、最初の画面に戻す
+    pub fn close(&mut self) {
+        self.stop.stop();
+        self.send_stop.stop();
+        *self = Desk {
+            generation: self.generation + 1,
+            rev: self.rev,
+            last_id: self.last_id,
+            davinci: self.davinci.take(),
+            update: self.update.clone(),
+            lanes: Arc::new(Lanes { rev: self.lanes.rev + 1, ..Default::default() }),
+            ..Default::default()
+        };
+    }
+
+    /// 人が手を加える直前に呼ぶ。続けて同じ素材をずらしたときは、まとめて1回にする
+    pub fn mark(&mut self, what: &'static str, id: u32) {
+        let now = Instant::now();
+        let same = what == "nudge" && self.last.is_some_and(|(w, i, t)| w == what && i == id && now - t < Duration::from_millis(1200));
+        self.last = Some((what, id, now));
+        self.future.clear();
+        if !same {
+            self.past.push(self.files.clone());
+            // 何時間も使い続けても増えすぎないように
+            if self.past.len() > 100 {
+                self.past.remove(0);
+            }
+        }
+    }
+    pub fn can(&self, back: bool) -> bool {
+        if back { !self.past.is_empty() } else { !self.future.is_empty() }
+    }
+    /// 1つ前か、1つ先に戻す
+    pub fn step(&mut self, back: bool) {
+        let Some(to) = (if back { self.past.pop() } else { self.future.pop() }) else { return };
+        let now = std::mem::take(&mut self.files);
+        self.files = to
+            .into_iter()
+            .map(|f| match now.iter().find(|n| n.id == f.id) {
+                // まだ合わせていなかった素材が、いまは合っているなら、その答えは残す
+                Some(n) if matches!(f.state, State::Reading | State::Waiting | State::Working) => File { shift: f.shift, used: f.used, ..n.clone() },
+                Some(_) => f,
+                None if matches!(f.state, State::Reading | State::Working) => File { state: State::Waiting, ..f },
+                None => f,
+            })
+            .collect();
+        if back { self.future.push(now) } else { self.past.push(now) }
+        self.last = None;
+        self.paused = false;
+        self.stop.again();
+        self.rebuild();
+    }
+
+    /// 保存する中身。前に保存したときと比べて、変わったかを見る
+    pub fn essence(&self) -> String {
+        let of = |f: &File| f.found.as_ref().map(|x| format!("{:?} {:.5} {:.8} {:?} {:?}", x.camera, x.lag, x.slope, x.status, x.how)).unwrap_or_default();
+        self.files.iter().map(|f| format!("{}|{}|{}|{}\n", f.path.display(), f.used, f.shift, of(f))).collect()
+    }
+
+    /// 保存したあとで、プロジェクトの中身が変わったか。ファイルにしていない間は、控えがあるので聞かない
+    pub fn dirty(&self) -> bool {
+        self.project.is_some() && self.essence() != self.saved
+    }
+
     pub fn new_id(&mut self) -> u32 {
         self.last_id += 1;
         self.last_id
@@ -291,5 +380,66 @@ impl Shared {
             }
             d = self.bell.wait(d).unwrap_or_else(|e| e.into_inner());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn desk() -> Desk {
+        let mut d = Desk { last_id: 2, ..Default::default() };
+        d.files = vec![File::new(1, "/a/C0001.MP4".into()), File::new(2, "/a/C0002.MP4".into())];
+        d.files.iter_mut().for_each(|f| f.state = State::Done);
+        d
+    }
+    /// 素材をずらす。画面から頼まれたときと同じ順に呼ぶ
+    fn nudge(d: &mut Desk, id: u32, by: i64) {
+        d.mark("nudge", id);
+        d.file_mut(id).unwrap().shift += by;
+    }
+
+    #[test]
+    fn 取り消すと戻り_やり直すと進む() {
+        let mut d = desk();
+        d.mark("remove", 1);
+        d.files.retain(|f| f.id != 1);
+        d.mark("use", 2);
+        d.file_mut(2).unwrap().used = false;
+        assert!(d.can(true) && !d.can(false));
+        d.step(true);
+        assert!(d.file(2).unwrap().used && d.file(1).is_none());
+        d.step(true);
+        assert_eq!(d.files.iter().map(|f| f.id).collect::<Vec<_>>(), [1, 2]);
+        assert!(!d.can(true));
+        d.step(false);
+        assert!(d.file(1).is_none());
+        // 戻したあとで別のことをしたら、その先はもう無い
+        nudge(&mut d, 2, 1);
+        assert!(!d.can(false));
+    }
+
+    #[test]
+    fn 続けてずらした分は_1回で取り消せる() {
+        let mut d = desk();
+        (0..5).for_each(|_| nudge(&mut d, 1, 1));
+        nudge(&mut d, 2, 3);
+        d.step(true);
+        assert_eq!((d.file(1).unwrap().shift, d.file(2).unwrap().shift), (5, 0));
+        d.step(true);
+        assert_eq!(d.file(1).unwrap().shift, 0);
+        assert!(!d.can(true));
+    }
+
+    #[test]
+    fn 取り消しても_合わせ終わった答えは捨てない() {
+        let mut d = desk();
+        d.file_mut(1).unwrap().state = State::Waiting;
+        d.mark("use", 2);
+        d.file_mut(2).unwrap().used = false;
+        // 取り消す前に、1本目を合わせ終えた
+        d.file_mut(1).unwrap().state = State::Done;
+        d.step(true);
+        assert_eq!(d.file(1).unwrap().state, State::Done);
     }
 }

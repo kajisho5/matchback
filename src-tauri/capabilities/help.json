@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "help",
+  "description": "ヘルプの窓に許すこと。言葉と、読む項目が替わった知らせを受け取るだけ",
+  "windows": ["help"],
+  "permissions": ["core:event:default"]
+}

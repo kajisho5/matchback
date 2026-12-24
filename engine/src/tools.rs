@@ -1,5 +1,7 @@
 //! 同梱のFFmpegを探して動かす。元のファイルは読むだけで、書き込みは一切しない。
+use crate::text;
 use crate::trouble::{Result, Trouble};
+use crate::words::Text;
 use std::ffi::OsStr;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -129,7 +131,7 @@ impl Running {
     pub fn start(mut c: Command) -> Result<Running> {
         c.stdout(Stdio::piped()).stderr(Stdio::piped());
         let what = Path::new(c.get_program()).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let mut child = c.spawn().map_err(|e| Trouble::say(format!("{what}を動かせませんでした（{e}）")))?;
+        let mut child = c.spawn().map_err(|e| Trouble::Say(text!("{what}を起動できませんでした（{e}）。", "{what} couldn't be started ({e}).")))?;
         #[cfg(windows)]
         if matches!(&*what, "ffmpeg" | "ffprobe") {
             group::add(&child);
@@ -180,7 +182,7 @@ impl Running {
             return Ok(());
         }
         let s = self.err.lock().unwrap().trim().to_string();
-        Err(Trouble::Say(if s.is_empty() { format!("途中で止まりました（{status}）") } else { s }))
+        Err(Trouble::Say(if s.is_empty() { text!("処理が途中で止まりました（{status}）。", "The process stopped partway ({status}).") } else { Text::same(s) }))
     }
 }
 

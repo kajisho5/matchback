@@ -3,10 +3,16 @@ use crate::atem::hidden;
 use crate::show::Show;
 use std::path::{Path, PathBuf};
 
-const VIDEO: [&str; 9] = ["mov", "mp4", "mxf", "m4v", "mts", "m2ts", "avi", "mkv", "braw"];
+const VIDEO: [&str; 14] = ["mov", "mp4", "mxf", "m4v", "mts", "m2ts", "m2t", "ts", "mpg", "avi", "mkv", "webm", "wmv", "3gp"];
+/// カメラのRAW。同梱のFFmpegでは読めない。黙って飛ばさず、読めないと出すために拾う
+const RAW: [&str; 6] = ["braw", "r3d", "crm", "ari", "arx", "nev"];
+
+pub fn is_raw(p: &Path) -> bool {
+    p.extension().is_some_and(|x| RAW.iter().any(|v| x.eq_ignore_ascii_case(v)))
+}
 
 pub fn is_video(p: &Path) -> bool {
-    p.extension().is_some_and(|x| VIDEO.iter().any(|v| x.eq_ignore_ascii_case(v)))
+    p.extension().is_some_and(|x| VIDEO.iter().any(|v| x.eq_ignore_ascii_case(v))) || is_raw(p)
 }
 
 fn walk(d: &Path, deep: usize, out: &mut Vec<PathBuf>) {

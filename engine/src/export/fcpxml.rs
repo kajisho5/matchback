@@ -63,7 +63,7 @@ fn form(drop: bool) -> &'static str {
     if drop { "DF" } else { "NDF" }
 }
 
-pub fn write(show: &Show, plan: &Plan, name: &str) -> String {
+pub fn write(show: &Show, plan: &Plan, name: &str, multicam: &str) -> String {
     let rate = show.clock.rate;
     let at = |k: i64| Sec::frames(k, rate);
     let t0 = at(show.origin);
@@ -127,6 +127,6 @@ pub fn write(show: &Show, plan: &Plan, name: &str) -> String {
     let resources = el("resources")
         .all(shelf.out)
         .c(el("effect").a("id", "fx1").a("name", "Cross Dissolve").a("uid", DISSOLVE))
-        .c(el("media").a("id", "mc1").a("name", format!("{name} Multicam")).c(cam));
+        .c(el("media").a("id", "mc1").a("name", multicam).c(cam));
     el("fcpxml").a("version", "1.8").c(resources).c(el("library").c(el("event").a("name", "matchback").c(project))).page()
 }

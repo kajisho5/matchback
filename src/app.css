@@ -190,7 +190,7 @@
   .row {
     display: grid;
     height: 24px;
-    grid-template-columns: 20px minmax(0, 1fr) 48px 72px 20px;
+    grid-template-columns: 20px minmax(0, 1fr) 56px 72px 20px;
     align-items: center;
     column-gap: 4px;
     padding: 0 8px;
@@ -214,7 +214,7 @@
   .prop {
     display: grid;
     min-height: 28px;
-    grid-template-columns: 72px minmax(0, 1fr);
+    grid-template-columns: 84px minmax(0, 1fr);
     align-items: center;
     column-gap: 12px;
     padding: 0 20px;

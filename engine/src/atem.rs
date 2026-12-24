@@ -5,7 +5,9 @@
 use crate::media::{Media, probe};
 use crate::show::{Camera, Part, Shot, Show, Source};
 use crate::timecode::{Clock, Rate};
+use crate::text;
 use crate::trouble::{Result, Trouble};
+use crate::words::Text;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -63,9 +65,9 @@ pub fn find(given: &Path) -> Result<PathBuf> {
     let mut inside: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).flat_map(|d| drp(&d)).collect();
     inside.sort();
     match inside.len() {
-        0 => Err(Trouble::say("切り替えの記録が見つかりません。スイッチャーが作ったフォルダを、いちばん外側から入れてください。いま読めるのは、ATEMのISO収録（.drpの入ったフォルダ）です。")),
+        0 => Err(Trouble::Say(text!("ISO収録が見つかりません。スイッチャーが作ったフォルダを、いちばん上の階層から入れてください。対応しているのは、ATEMのISO収録（.drpの入ったフォルダ）です。", "No ISO recording was found. Drop the top folder that the switcher made. matchback reads ATEM ISO recordings (a folder with a .drp file inside)."))),
         1 => Ok(inside.remove(0)),
-        n => Err(Trouble::say(format!("この中には収録が{n}本あります。1本ぶんのフォルダを入れてください。"))),
+        n => Err(Trouble::Say(text!("この中には収録が{n}本あります。1本分のフォルダを入れてください。", "There are {n} recordings in here. Drop the folder of just one."))),
     }
 }
 
@@ -80,26 +82,29 @@ struct Row {
 }
 
 /// 記録の行を、本番の頭から数えたコマを付けて並べる。
-fn rows(text: &str, notes: &mut Vec<String>) -> Result<(Vec<Row>, Clock, i64)> {
+fn rows(text: &str, notes: &mut Vec<Text>) -> Result<(Vec<Row>, Clock, i64)> {
     let mut lines: Vec<Value> = Vec::new();
     let all: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
     for (i, l) in all.iter().enumerate() {
         match serde_json::from_str::<Value>(l) {
             Ok(v) => lines.push(v),
             // 電源が落ちた収録では最後の行が途中で切れる。読めた所まで使う。
-            Err(_) if i + 1 == all.len() && i > 0 => notes.push("切り替えの記録の最後が欠けています。読めた所まで使います。".into()),
-            Err(_) => return Err(Trouble::say(format!("切り替えの記録（.drp）の{}行目が読めません。", i + 1))),
+            Err(_) if i + 1 == all.len() && i > 0 => notes.push(text!("スイッチング情報の最後が欠けています。読めた所まで使います。", "The end of the switching data is missing. Everything up to there is used.")),
+            Err(_) => {
+                let n = i + 1;
+                return Err(Trouble::Say(text!("スイッチング情報（.drp）の{n}行目が読めません。", "Line {n} of the switching data (.drp) can't be read.")));
+            },
         }
     }
-    let head = lines.first().ok_or_else(|| Trouble::say("切り替えの記録（.drp）が空です。"))?;
-    let tc = head["masterTimecode"].as_str().ok_or_else(|| Trouble::say("切り替えの記録（.drp）に時刻がありません。"))?;
+    let head = lines.first().ok_or_else(|| Trouble::Say(text!("スイッチング情報（.drp）が空です。", "The switching data (.drp) is empty.")))?;
+    let tc = head["masterTimecode"].as_str().ok_or_else(|| Trouble::Say(text!("スイッチング情報（.drp）にタイムコードがありません。", "The switching data (.drp) has no timecode.")))?;
     let mode = head["videoMode"].as_str().unwrap_or("");
     let rate = mode
         .rsplit_once(['p', 'i'])
         .and_then(|(_, r)| Rate::parse(r))
-        .ok_or_else(|| Trouble::say(format!("この映像の形式（{mode}）には対応していません。")))?;
+        .ok_or_else(|| Trouble::Say(text!("この映像フォーマット（{mode}）には対応していません。", "This video format ({mode}) isn't supported.")))?;
     let clock = Clock::new(rate, tc.contains(';'));
-    let origin = clock.frame(tc).ok_or_else(|| Trouble::say(format!("時刻（{tc}）が読めません。")))?;
+    let origin = clock.frame(tc).ok_or_else(|| Trouble::Say(text!("タイムコード（{tc}）が読めません。", "The timecode ({tc}) can't be read.")))?;
 
     let mut out: Vec<Row> = Vec::new();
     let (mut session, mut id, mut last, mut days) = (0usize, None::<String>, 0i64, 0i64);
@@ -141,9 +146,9 @@ struct Mark {
 pub fn load(given: &Path) -> Result<Show> {
     let drp = find(given)?;
     let root = drp.parent().unwrap_or(Path::new(".")).to_path_buf();
-    let raw = std::fs::read(&drp).map_err(|e| Trouble::say(format!("切り替えの記録が読めません（{e}）")))?;
+    let raw = std::fs::read(&drp).map_err(|e| Trouble::Say(text!("スイッチング情報を読み込めません（{e}）。", "The switching data can't be read ({e}).")))?;
     if raw.starts_with(b"PK") {
-        return Err(Trouble::say("これはDaVinciから書き出したプロジェクトです。スイッチャーが作った収録フォルダを入れてください。"));
+        return Err(Trouble::Say(text!("これはDaVinci Resolveから書き出したプロジェクトです。スイッチャーが作った収録フォルダを入れてください。", "This project was exported from DaVinci Resolve. Drop the recording folder that the switcher made.")));
     }
     let text = String::from_utf8_lossy(&raw);
     let mut notes = Vec::new();
@@ -205,20 +210,20 @@ pub fn load(given: &Path) -> Result<Show> {
         let kind = state["sources"].as_array().into_iter().flatten().find(|s| s["_index_"].as_i64() == Some(src));
         let on = |v: &Value| v.as_array().into_iter().flatten().any(|k| k["onAir"].as_bool() == Some(true));
         let source = if me["fadeToBlack"].as_str().is_some_and(|f| f != "Inactive") {
-            Source::Program("黒へのフェード".into())
+            Source::Program("Fade to black".into())
         } else if on(&me["upstreamKeys"]) || on(&state["downstreamKeys"]) {
-            Source::Program("合成や文字が乗っている".into())
+            Source::Program("Key".into())
         } else if kind.is_some_and(|k| k["type"] == "Video") {
             Source::Camera(src as u32)
         } else {
-            Source::Program(kind.and_then(|k| k["name"].as_str()).map_or_else(|| "カメラ以外の画面".into(), String::from))
+            Source::Program(kind.and_then(|k| k["name"].as_str()).map_or_else(|| "Other source".into(), String::from))
         };
         let (at, mix) = match mixing.take() {
             Some((a, from)) if from != src && a < r.at => match me["transitionType"].as_str() {
                 None | Some("Mix") => (a, r.at - a),
                 // ワイプやスティンガーは作り直せないので、切り替わる間だけ本線の映像を使う
                 Some(kind) => {
-                    marks.push(Mark { at: a, source: Source::Program(format!("場面転換（{kind}）")), mix: 0 });
+                    marks.push(Mark { at: a, source: Source::Program(kind.to_string()), mix: 0 });
                     (r.at, 0)
                 }
             },
@@ -241,19 +246,21 @@ pub fn load(given: &Path) -> Result<Show> {
         };
         match probe(&p) {
             Ok(media) => cameras.entry(*cam).or_default().iso.push(Part { media, start: *at }),
-            Err(e) => gone.push(format!("{}（{e}）", p.file_name().unwrap_or_default().to_string_lossy())),
+            Err(_) => gone.push(p.file_name().unwrap_or_default().to_string_lossy().into_owned()),
         }
     }
     if !gone.is_empty() {
-        notes.push(format!("スイッチャーの収録に足りないファイルがあります：{}", gone.join("、")));
+        let list = gone.join(", ");
+        notes.push(text!("ISO収録に、読み込めないファイルがあります：{list}", "Some files of the ISO recording can't be read: {list}"));
     }
     if cameras.is_empty() {
-        return Err(Trouble::say("カメラごとの映像（Video ISO Files）が見つかりません。ISO収録をオンにした収録フォルダを入れてください。"));
+        return Err(Trouble::Say(text!("各カメラのISO収録（Video ISO Files）が見つかりません。ISO収録をオンにして録ったフォルダを入れてください。", "The camera ISO files (Video ISO Files) can't be found. Drop a folder recorded with ISO recording turned on.")));
     }
     // 実際のファイルのフレームレートを正とする
     let rate = cameras.values().flat_map(|c| &c.iso).next().unwrap().media.rate;
     if rate != clock.rate {
-        return Err(Trouble::say(format!("切り替えの記録は{}、映像は{}で、フレームレートが食い違っています。", clock.rate.label(), rate.label())));
+        let (a, b) = (clock.rate.label(), rate.label());
+        return Err(Trouble::Say(text!("スイッチング情報は{a}、映像は{b}で、フレームレートが一致しません。", "The frame rates don't match: {a} in the switching data, {b} in the video.")));
     }
     for (i, c) in cameras.iter_mut() {
         c.name = names.get(i).cloned().unwrap_or_else(|| format!("Camera {i}"));
@@ -264,7 +271,7 @@ pub fn load(given: &Path) -> Result<Show> {
     let any: Vec<Part> = cameras.values().max_by_key(|c| c.iso.len()).unwrap().iso.clone();
     let program = program_files(&root, &any, &clock, origin);
     if program.is_empty() {
-        notes.push("本線の映像が見つかりません。音は入りません。".into());
+        notes.push(text!("PGM収録が見つかりません。音声は入りません。", "The PGM recording can't be found. There will be no audio."));
     }
 
     // 4. カットの一覧
@@ -290,13 +297,13 @@ pub fn load(given: &Path) -> Result<Show> {
         total = end;
     }
     if shots.is_empty() || total < 1 {
-        return Err(Trouble::say("この収録には、使える映像がありませんでした。"));
+        return Err(Trouble::Say(text!("この収録には、使える映像がありません。", "There is no usable video in this recording.")));
     }
     // 映像の無いカメラに切り替えている所は、本線で埋める
     for s in &mut shots {
         if let Source::Camera(c) = s.source {
             if !cameras.contains_key(&c) {
-                s.source = Source::Program(names.get(&c).cloned().unwrap_or_else(|| format!("カメラ{c}")));
+                s.source = Source::Program(names.get(&c).cloned().unwrap_or_else(|| format!("Camera {c}")));
             }
         }
     }

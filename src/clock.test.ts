@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { Clock, length, typed } from "./clock";
+import { Clock, typed } from "./clock";
+import { en } from "./words/en";
+import { ja } from "./words/ja";
 
 const df = new Clock({ num: 60000, den: 1001 }, true);
 
@@ -34,6 +36,7 @@ describe("タイムコード", () => {
   });
 
   it("長さを言葉にする", () => {
-    expect([8.4, 95, 3725].map(length)).toEqual(["8.4秒", "1分35秒", "1時間2分"]);
+    expect([8.4, 95, 3725].map(ja.duration)).toEqual(["8.4秒", "1分35秒", "1時間2分"]);
+    expect([8.4, 95, 3725].map(en.duration)).toEqual(["8.4 s", "1 min 35 s", "1 h 2 min"]);
   });
 });

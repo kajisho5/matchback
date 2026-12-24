@@ -5,11 +5,13 @@
 mod system;
 
 use crate::show::Show;
+use crate::text;
 use crate::export::fcpxml;
 use crate::media::Media;
 use crate::plan::Plan;
 use crate::timecode::Rate;
 use crate::tools::{Running, Stop, command};
+use crate::words::{Text, names};
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -89,7 +91,7 @@ pub enum Problem {
     /// DaVinciが開けない素材
     CannotOpen { files: Vec<String> },
     /// 読み込みに失敗した
-    Failed { project: String, detail: String },
+    Failed { project: String, detail: Text },
 }
 
 type Answer = Vec<Vec<String>>;
@@ -137,7 +139,7 @@ impl Talk {
         let (file, flag) = (self.desk.join("ask.lua"), self.desk.join("stop"));
         let _ = std::fs::remove_file(&flag);
         let text = format!("local A = {{ stop = {}, {with} }}\n{}\n{body}", lua(&place(&flag)), include_str!("common.lua"));
-        let bad = |e: String| Problem::Failed { project: String::new(), detail: e };
+        let bad = |e: String| Problem::Failed { project: String::new(), detail: Text::same(e) };
         std::fs::write(&file, text).map_err(|e| bad(e.to_string()))?;
         let mut c = command(&self.fuscript);
         c.args(["-l", "lua"]).arg(&file);
@@ -226,6 +228,8 @@ pub struct Order<'a> {
     pub to: To,
     /// 画面に出していた送り先の名前。変わっていたら止める
     pub expect: Option<String>,
+    /// 編集ソフトの中に残る名前を英語にするか
+    pub en: bool,
     pub desk: &'a Path,
 }
 
@@ -299,12 +303,12 @@ pub fn send(o: &Order, tell: &dyn Fn(Step), stop: &Stop) -> Result<Sent, Problem
     // 2. 送り先を用意して、素材のタイムコードを確かめる。手がふさがっていれば、空くまで待つ
     let used: Vec<Media> = o.plan.used().into_iter().cloned().collect();
     let files: Vec<String> = used.iter().map(|m| lua(&place(&m.path))).collect();
-    let title = format!("{} 元素材", o.show.name);
+    let names = names(&o.show.name, o.en);
     let with = format!(
         "new = {}, project = {}, name = {}, expect = {}, files = {{ {} }}",
         to == To::New,
         lua(&o.show.name),
-        lua(&title),
+        lua(&names.timeline),
         lua(if to == To::Open { o.expect.as_deref().unwrap_or("") } else { "" }),
         files.join(", ")
     );
@@ -337,7 +341,7 @@ pub fn send(o: &Order, tell: &dyn Fn(Step), stop: &Stop) -> Result<Sent, Problem
                 wait(1500)?;
             }
             None if system::running().is_none() => return Err(Problem::Quit),
-            None => return Err(Problem::Failed { project: String::new(), detail: get(&a, "error").map_or_else(|| "返事がありませんでした".into(), |e| e.at(0).to_string()) }),
+            None => return Err(Problem::Failed { project: String::new(), detail: get(&a, "error").map_or_else(|| text!("応答がありませんでした。", "There was no response."), |e| Text::same(e.at(0))) }),
         }
     };
     let project = get(&ready, "project").map(|p| p.at(1).to_string()).unwrap_or_default();
@@ -366,9 +370,9 @@ pub fn send(o: &Order, tell: &dyn Fn(Step), stop: &Stop) -> Result<Sent, Problem
         return give_up(Problem::CannotOpen { files: refused });
     }
     let file = talk.desk.join("timeline.fcpxml");
-    let bad = |detail: String| Problem::Failed { project: project.clone(), detail };
-    if let Err(e) = std::fs::write(&file, fcpxml::write(o.show, &plan, &name)) {
-        return give_up(bad(e.to_string()));
+    let bad = |detail: Text| Problem::Failed { project: project.clone(), detail };
+    if let Err(e) = std::fs::write(&file, fcpxml::write(o.show, &plan, &name, &names.multicam)) {
+        return give_up(bad(Text::same(e.to_string())));
     }
 
     // 4. 読み込ませる。途中で切ると中身が欠けるので、ここだけは最後まで待つ
@@ -378,7 +382,7 @@ pub fn send(o: &Order, tell: &dyn Fn(Step), stop: &Stop) -> Result<Sent, Problem
         to == To::New,
         lua(&id),
         lua(&name),
-        lua(&format!("{} マルチカム", o.show.name)),
+        lua(&names.multicam),
         lua(&place(&file)),
         lua(&place(&o.show.root))
     );
@@ -387,8 +391,8 @@ pub fn send(o: &Order, tell: &dyn Fn(Step), stop: &Stop) -> Result<Sent, Problem
         if system::running().is_none() {
             return Err(Problem::Quit);
         }
-        let why = get(&a, "error").map(|e| e.at(0).to_string());
-        return Err(bad(why.unwrap_or_else(|| "タイムラインの読み込みを、DaVinciが受け付けませんでした".into())));
+        let why = get(&a, "error").map(|e| Text::same(e.at(0)));
+        return Err(bad(why.unwrap_or_else(|| text!("DaVinciが、タイムラインの読み込みを受け付けませんでした。", "DaVinci didn't accept the timeline."))));
     }
     system::to_front();
     Ok(Sent { project, timeline: name })

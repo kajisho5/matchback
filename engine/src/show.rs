@@ -1,8 +1,9 @@
 //! 本番1つぶんの収録。どのスイッチャーで録ったかには関わらない形にそろえる。
 //!
 //! 機種ごとの読み方は、それぞれのファイルに書く（いまは atem.rs だけ）。合わせる処理は、ここだけを見る。
-use crate::media::Media;
+use crate::media::{Field, Media};
 use crate::timecode::Clock;
+use crate::words::Text;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -52,7 +53,7 @@ pub struct Show {
     pub program: Vec<Part>,
     pub shots: Vec<Shot>,
     /// 画面で知らせること
-    pub notes: Vec<String>,
+    pub notes: Vec<Text>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -81,6 +82,9 @@ impl Show {
     }
     pub fn iso_at(&self, cam: u32, k: i64) -> Option<(&Part, i64)> {
         self.cameras.get(&cam)?.iso.iter().find(|p| p.start <= k && k < p.end()).map(|p| (p, k - p.start))
+    }
+    pub fn field(&self) -> Option<Field> {
+        self.cameras.values().flat_map(|c| &c.iso).next().and_then(|p| p.media.field)
     }
     pub fn size(&self) -> (u32, u32) {
         self.cameras.values().flat_map(|c| &c.iso).next().map_or((1920, 1080), |p| p.media.size)

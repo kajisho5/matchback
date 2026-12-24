@@ -4,6 +4,7 @@ import { api, frameUrl } from "../api";
 import { Clock, fpsOf } from "../clock";
 import { IconButton } from "../icons";
 import { Playback } from "../playback";
+import { t } from "../words";
 import { Typed } from "./Typed";
 
 type Picture = ImageBitmap | null;
@@ -17,7 +18,7 @@ function load(shot: Shot | null, w: number, h: number, generation: number): Prom
   let p = cache.get(key);
   if (!p) {
     p = fetch(url)
-      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error("絵がありません"))))
+      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error("no picture"))))
       .then((b) => createImageBitmap(b))
       .catch(() => {
         cache.delete(key);
@@ -170,8 +171,9 @@ export function Monitor({ view, sel, k, seek, jump, halt, cut, cue, pair, setPai
   const move = file && file.span !== null && !waiting ? file : undefined;
   const step = (d: number) => move && api.nudge(move.id, d);
   const second = Math.round(fps);
-  const why = !file ? "先に、カメラの元素材を一覧で選びます" : waiting ? "合わせ終わると動かせます" : "まだ位置が分かりません";
-  const nothing = file?.state === "gone" ? "ファイルが見つかりません" : file?.state === "failed" ? "この素材は開けません" : file ? "ここは、この素材には写っていません" : "ここには映像がありません";
+  const say = t.monitor;
+  const why = !file ? say.offWhy.none : waiting ? say.offWhy.busy : say.offWhy.nowhere;
+  const nothing = file?.state === "gone" ? say.offline : file?.state === "failed" ? say.failed : file ? say.outside : say.empty;
   const x = Math.round(w * split);
   /** 絵を押したら、再生か停止 */
   const toggle = () => setPlaying(!playing);
@@ -183,67 +185,67 @@ export function Monitor({ view, sel, k, seek, jump, halt, cut, cue, pair, setPai
   };
 
   return (
-    <section className={`frame ${act ? "act" : ""}`} data-panel="monitor" aria-label="モニター">
+    <section className={`frame ${act ? "act" : ""}`} data-panel="monitor" aria-label={say.title}>
       <div className="tabs">
-        <div className="tab">モニター</div>
+        <div className="tab">{say.title}</div>
       </div>
       <div ref={box} className="relative flex min-h-0 flex-1 items-center justify-center bg-surround">
         <div className="relative flex-none" style={{ width: w, height: h }}>
-          <canvas ref={canvas} className="block bg-black" style={{ width: w, height: h }} role="img" aria-label={wipe ? "左がスイッチャーの収録、右が元素材" : "できあがりの絵"} onClick={toggle} />
+          <canvas ref={canvas} className="block bg-black" style={{ width: w, height: h }} role="img" aria-label={say.label(wipe)} onClick={toggle} />
           {waiting ? (
-            <Cover room={wipe ? w - x : w} title={file.state === "working" ? "同じ瞬間を探しています" : "順番を待っています"} text="音で当たりを付けて、絵で1コマまで詰めます。" press={toggle} />
+            <Cover room={wipe ? w - x : w} title={file.state === "working" ? say.searching : say.waiting} text={say.searchingHint} press={toggle} />
           ) : (
             ready && !pair.right && <Cover room={wipe ? w - x : w} title={nothing} find={file?.span ? find : undefined} press={toggle} />
           )}
-          {wipe && <Label side="left" room={x} shot={pair.left && { ...pair.left, name: "収録", time: clock.tc(show.origin + k) }} press={() => choose({ kind: "air" })} />}
-          <Label side="right" room={wipe ? w - x : w} shot={waiting ? null : pair.right && (pair.right.live ? { ...pair.right, name: "収録のまま" } : pair.right)} press={() => from(pair.right)} />
+          {wipe && <Label side="left" room={x} shot={pair.left && { ...pair.left, name: sel.kind === "air" ? "PGM" : "ISO", time: clock.tc(show.origin + k) }} press={() => choose({ kind: "air" })} />}
+          <Label side="right" room={wipe ? w - x : w} shot={waiting ? null : pair.right && (pair.right.live ? { ...pair.right, name: pair.right.key[0] === "p" ? "PGM" : say.still } : pair.right)} press={() => from(pair.right)} />
           {wipe && <Edge x={x} w={w} h={h} bad={bad} move={setSplit} />}
         </div>
       </div>
       <div className="@container flex h-[34px] flex-none items-center justify-between border-t border-line px-2 text-[12px] whitespace-nowrap">
         <div className="flex items-center gap-0.5">
-          <IconButton n="wipe" label="左右で見くらべる（W）" on={wipe} onClick={() => setWipe(!wipe)} />
+          <IconButton n="wipe" label={say.wipe} on={wipe} onClick={() => setWipe(!wipe)} />
           <i className="mx-1.5 h-4 w-px bg-line" />
-          <button type="button" className="ic txt @max-[570px]:hidden" title="1秒戻る（Shift＋←）" onClick={() => jump(k - second)}>
-            −1秒
+          <button type="button" className="ic txt @max-[570px]:hidden" title={say.backSec} onClick={() => jump(k - second)}>
+            {say.backSecText}
           </button>
-          <IconButton n="back" label="1コマ戻る（←）" onClick={() => halt(k - 1)} />
-          <IconButton n={playing ? "pause" : "play"} label={playing ? "止める（スペース）" : "再生（スペース）"} onClick={toggle} />
-          <IconButton n="fwd" label="1コマ進む（→）" onClick={() => halt(k + 1)} />
-          <button type="button" className="ic txt @max-[570px]:hidden" title="1秒進む（Shift＋→）" onClick={() => jump(k + second)}>
-            ＋1秒
+          <IconButton n="back" label={say.back} onClick={() => halt(k - 1)} />
+          <IconButton n={playing ? "pause" : "play"} label={playing ? say.stop : say.play} onClick={toggle} />
+          <IconButton n="fwd" label={say.fwd} onClick={() => halt(k + 1)} />
+          <button type="button" className="ic txt @max-[570px]:hidden" title={say.fwdSec} onClick={() => jump(k + second)}>
+            {say.fwdSecText}
           </button>
           <i className="mx-1.5 h-4 w-px bg-line" />
-          <IconButton n="cutb" label="前のカット（↑）" onClick={() => cut(-1)} />
+          <IconButton n="cutb" label={say.prev} onClick={() => cut(-1)} />
           <Typed
             className="text-center"
             show={`${now + 1} / ${cuts.length}`}
             value={`${now + 1}`}
             width={56}
-            label="カット"
-            hint="カットの番号を打ち込んで移れます"
+            label={say.cut}
+            hint={say.cutHint}
             put={(s) => {
               const n = Number.parseInt(s.normalize("NFKC"), 10);
               if (n >= 1) jump(cuts[Math.min(n, cuts.length) - 1]);
               return n >= 1;
             }}
           />
-          <IconButton n="cutf" label="次のカット（↓）" onClick={() => cut(1)} />
+          <IconButton n="cutf" label={say.next} onClick={() => cut(1)} />
         </div>
         <div className={`flex items-center gap-0.5 ${move ? "" : "opacity-40"}`}>
           <span data-says className="mr-1.5 text-sub @max-[570px]:hidden">
-            元素材をずらす
+            {say.offset}
           </span>
-          <IconButton n="left2" label="1秒前へ（Alt＋Shift＋←）" why={why} disabled={!move} onClick={() => step(-second)} />
-          <IconButton n="left" label="1コマ前へ（Alt＋←）" why={why} disabled={!move} onClick={() => step(-1)} />
+          <IconButton n="left2" className="@max-[420px]:hidden" label={say.nudge.secBack} why={why} disabled={!move} onClick={() => step(-second)} />
+          <IconButton n="left" label={say.nudge.back} why={why} disabled={!move} onClick={() => step(-1)} />
           {move ? (
             <Typed
               className="text-center"
-              show={`${move.shift > 0 ? "＋" : move.shift < 0 ? "−" : ""}${Math.abs(move.shift)}コマ`}
+              show={t.frames(move.shift)}
               value={`${move.shift}`}
               width={64}
-              label="ずらしたコマ"
-              hint="ずらすコマ数を打ち込めます。0で元に戻ります"
+              label={say.offset}
+              hint={say.offsetHint}
               put={(s) => {
                 const n = s.normalize("NFKC").replace("−", "-").match(/^\s*([+-]?\d+)/);
                 if (n) api.nudge(move.id, Number(n[1]) - move.shift);
@@ -255,8 +257,8 @@ export function Monitor({ view, sel, k, seek, jump, halt, cut, cue, pair, setPai
               –
             </span>
           )}
-          <IconButton n="right" label="1コマ後ろへ（Alt＋→）" why={why} disabled={!move} onClick={() => step(1)} />
-          <IconButton n="right2" label="1秒後ろへ（Alt＋Shift＋→）" why={why} disabled={!move} onClick={() => step(second)} />
+          <IconButton n="right" label={say.nudge.fwd} why={why} disabled={!move} onClick={() => step(1)} />
+          <IconButton n="right2" className="@max-[420px]:hidden" label={say.nudge.secFwd} why={why} disabled={!move} onClick={() => step(second)} />
         </div>
       </div>
     </section>
@@ -268,9 +270,10 @@ function Label({ shot, side, room, press }: { shot: { name: string; time: string
   // 境目を寄せて場所が無くなったら、隣の絵にかからないように隠す
   if (!shot || room < 90) return null;
   return (
-    <button type="button" className={`plate absolute bottom-2 ${side === "left" ? "left-2" : "right-2"}`} style={{ maxWidth: room - 16 }} title="この絵の出どころを選ぶ" onClick={press}>
+    <button type="button" className={`plate absolute bottom-2 ${side === "left" ? "left-2" : "right-2"}`} style={{ maxWidth: room - 16 }} title={t.monitor.pick} onClick={press}>
       <span className="truncate">{shot.name}</span>
-      <span className="font-mono">{shot.time}</span>
+      {/* 狭いときは名前だけにする。時刻は、タイムラインの左上にも出ている */}
+      {room > 200 && <span className="font-mono">{shot.time}</span>}
     </button>
   );
 }
@@ -283,7 +286,7 @@ function Edge({ x, w, h, bad, move }: { x: number; w: number; h: number; bad: bo
     <div
       className="group/edge absolute top-0 w-4 cursor-ew-resize"
       style={{ left: x - 8, height: h }}
-      title="左右に動かせます。ダブルクリックで真ん中に戻ります"
+      title={t.monitor.edge}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -304,14 +307,14 @@ function Edge({ x, w, h, bad, move }: { x: number; w: number; h: number; bad: bo
 function Cover({ room, title, text, find, press }: { room: number; title: string; text?: string; find?: () => void; press: () => void }) {
   return (
     <div className="absolute top-0 right-0 bottom-0 flex flex-col items-center justify-center gap-1 overflow-hidden bg-black px-3 text-center text-pretty" style={{ width: room }} onClick={press}>
-      {/* 狭いとき、「同じ瞬間を探しています」が1行に収まる大きさにする */}
+      {/* 狭いとき、「同期位置を検索中」が1行に収まる大きさにする */}
       <span className="font-semibold" style={{ fontSize: Math.min(15, Math.max(12, (room - 24) / 11)) }}>
         {title}
       </span>
       {text && <span className="hint">{text}</span>}
       {find && (
         <button type="button" className="btn mt-2" onClick={(e) => (e.stopPropagation(), find())}>
-          写っている所を見る
+          {t.monitor.find}
         </button>
       )}
     </div>

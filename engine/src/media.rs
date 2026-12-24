@@ -1,6 +1,7 @@
 //! 素材ファイルを読む係。FFmpegで、必要な所だけを小さくして取り出す。
 use crate::timecode::{Clock, Rate};
 use crate::tools::{Running, Stop, ffmpeg, ffprobe, fill, read_all};
+use crate::text;
 use crate::trouble::{Result, Trouble};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -83,29 +84,33 @@ fn ratio(v: &Value) -> Option<f64> {
 
 pub fn probe(path: &Path) -> Result<Media> {
     if !path.is_file() {
-        return Err(Trouble::say("ファイルが見つかりません"));
+        return Err(Trouble::Say(text!("ファイルが見つかりません。", "The file can't be found.")));
     }
+    if crate::folder::is_raw(path) {
+        return Err(Trouble::Say(text!("カメラのRAWには対応していません。編集ソフトでMOVなどに書き出した物を使ってください。", "Camera RAW isn't supported. Use a MOV or other video file exported from your editor.")));
+    }
+    let closed = || Trouble::Say(text!("この形式は読み込めません。", "This format can't be read."));
     let mut c = ffprobe();
     c.args(["-show_streams", "-show_format", "-of", "json"]).arg(path);
-    let raw = read_all(c, &Stop::default()).map_err(|_| Trouble::say("この形式は開けませんでした"))?;
-    let d: Value = serde_json::from_slice(&raw).map_err(|_| Trouble::say("この形式は開けませんでした"))?;
+    let raw = read_all(c, &Stop::default()).map_err(|_| closed())?;
+    let d: Value = serde_json::from_slice(&raw).map_err(|_| closed())?;
     let streams = d["streams"].as_array().cloned().unwrap_or_default();
     let fmt = &d["format"];
     let v = streams
         .iter()
         .find(|s| s["codec_type"] == "video" && s["disposition"]["attached_pic"] != 1 && ratio(&s["avg_frame_rate"]).is_some())
-        .ok_or_else(|| Trouble::say("映像が入っていません"))?;
+        .ok_or_else(|| Trouble::Say(text!("映像が入っていません。", "There is no video in this file.")))?;
     let (avg, nominal) = (ratio(&v["avg_frame_rate"]).unwrap(), ratio(&v["r_frame_rate"]).unwrap_or(0.0));
     let (rate, uneven) = match (Rate::snap(avg), Rate::snap(nominal)) {
         (Some(r), _) => (r, false),
         (None, Some(r)) if (avg / nominal - 1.0).abs() < 0.05 => (r, true),
-        _ => return Err(Trouble::say(format!("{avg:.2}コマの素材には対応していません"))),
+        _ => return Err(Trouble::Say(text!("{avg:.2} fpsの素材には対応していません。", "{avg:.2} fps isn't supported."))),
     };
     let seconds = num(&v["duration"]).or_else(|| num(&fmt["duration"])).unwrap_or(0.0);
     let counted = num(&v["nb_frames"]).filter(|n| *n > 0.0);
     let frames = counted.unwrap_or_else(|| (seconds * rate.fps()).round()) as i64;
     if frames < 1 {
-        return Err(Trouble::say("映像の長さが分かりません"));
+        return Err(Trouble::Say(text!("映像の長さを読み取れません。", "The length of the video can't be read.")));
     }
     let tc = streams.iter().map(|s| &s["tags"]).chain([&fmt["tags"]]).find_map(|t| t["timecode"].as_str().map(String::from));
     let start = |x: &Value| num(&x["start_time"]);

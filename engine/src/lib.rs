@@ -1,4 +1,4 @@
-//! スイッチャーのISO収録と、カメラの中に残った元素材を合わせて、差し替えたタイムラインを作る。
+//! スイッチャーのISO収録と、カメラ本体で録った元素材を同期して、差し替えたタイムラインを作る。
 pub mod atem;
 pub mod export;
 pub mod folder;
@@ -13,3 +13,4 @@ pub mod sound;
 pub mod timecode;
 pub mod tools;
 pub mod trouble;
+pub mod words;

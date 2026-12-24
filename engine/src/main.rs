@@ -1,12 +1,12 @@
 //! 開発と検査のための、画面の無い matchback。配るアプリには入れない。
 //!
-//! 合わせる: matchback-cli スイッチャーの収録フォルダ 元素材のフォルダ [--fcpxml 出力] [--premiere 出力] [--json 出力]
+//! 同期する: matchback-cli ISO収録のフォルダ 元素材のフォルダ [--fcpxml 出力] [--premiere 出力] [--json 出力]
 //! 送る:     matchback-cli send 答え.json open|new 作業用のフォルダ [--expect プロジェクト名] [--move 手元の場所 送り先での場所] [--stop-after 秒]
 //! 見る:     matchback-cli look 作業用のフォルダ
 use engine::export::{fcpxml, xmeml};
 use engine::matching::{Found, Matcher, Status, settle};
 use engine::tools::Stop;
-use engine::{atem, folder, plan, resolve, show};
+use engine::{atem, folder, plan, resolve, show, words};
 use std::path::Path;
 use std::time::Instant;
 
@@ -18,7 +18,7 @@ fn main() {
         _ => {}
     }
     if args.len() < 2 {
-        eprintln!("使い方: matchback-cli スイッチャーの収録フォルダ 元素材のフォルダ [--fcpxml 出力] [--premiere 出力] [--json 出力]");
+        eprintln!("使い方: matchback-cli ISO収録のフォルダ 元素材のフォルダ [--fcpxml 出力] [--premiere 出力] [--json 出力]");
         std::process::exit(2);
     }
     if let Err(e) = run(&args) {
@@ -42,7 +42,7 @@ fn send(args: &[String]) -> i32 {
     let a: Answer = serde_json::from_str(&text).unwrap();
     let to = if args[2] == "new" { resolve::To::New } else { resolve::To::Open };
     let t = Instant::now();
-    let order = resolve::Order { show: &a.show, plan: &a.plan, to, expect: opt("--expect", 1), desk: Path::new(&args[3]) };
+    let order = resolve::Order { show: &a.show, plan: &a.plan, to, expect: opt("--expect", 1), en: args.iter().any(|a| a == "--en"), desk: Path::new(&args[3]) };
     let stop = Stop::default();
     if let Some(s) = opt("--stop-after", 1).and_then(|s| s.parse().ok()) {
         let stop = stop.clone();
@@ -61,18 +61,18 @@ fn run(args: &[String]) -> engine::trouble::Result<()> {
     let (t, stop) = (Instant::now(), Stop::default());
     let show = atem::load(Path::new(&args[0]))?;
     let files = folder::videos(&[Path::new(&args[1]).to_path_buf()], &show);
-    println!("収録: カメラ{}台、{}コマ、切り替え{}か所。元素材{}本", show.cameras.len(), show.total, show.shots.len(), files.len());
+    println!("収録: カメラ{}台、{}フレーム、カット{}。元素材{}本", show.cameras.len(), show.total, show.shots.len(), files.len());
     for n in &show.notes {
         println!("  {n}");
     }
     let m = Matcher::new(&show, &stop, &|_| {})?;
-    println!("  本線の音を聞いた {:.1}秒", t.elapsed().as_secs_f64());
+    println!("  PGMの音声を解析した {:.1}秒", t.elapsed().as_secs_f64());
     let mut found: Vec<Found> = vec![];
     for f in &files {
         let media = match engine::media::probe(f) {
             Ok(m) => m,
             Err(e) => {
-                println!("[開けない] {} {e}", f.display());
+                println!("[読み込めない] {} {e}", f.display());
                 continue;
             }
         };
@@ -86,16 +86,17 @@ fn run(args: &[String]) -> engine::trouble::Result<()> {
         settle(&mut g, show.fps());
     }
     for f in &found {
-        let s = if f.status == Status::Matched { "合った" } else { "決められない" };
-        println!("[{s}] カメラ{:?} {} {:+.4}秒 {:+.0}ppm 測定{} 外れ{:.2?}コマ {}", f.camera, f.media.name(), f.lag, f.slope * 1e6, f.hits.len(), f.worst, f.note);
+        let s = if f.status == Status::Matched { "同期" } else { "要確認" };
+        println!("[{s}] カメラ{:?} {} {:+.4}秒 {:+.0}ppm 測定{} 外れ{:.2?}フレーム {}", f.camera, f.media.name(), f.lag, f.slope * 1e6, f.hits.len(), f.worst, f.note);
     }
     let plan = plan::build(&show, &found.iter().collect::<Vec<_>>());
-    println!("詰めた所{:?}\n{:.1}秒", plan.slips.iter().map(|s| (s.camera, s.at, s.seen)).collect::<Vec<_>>(), t.elapsed().as_secs_f64());
+    println!("補正した所{:?}\n{:.1}秒", plan.slips.iter().map(|s| (s.camera, s.at, s.seen)).collect::<Vec<_>>(), t.elapsed().as_secs_f64());
+    let names = words::names(&show.name, args.iter().any(|a| a == "--en"));
     if let Some(p) = opt("--fcpxml") {
-        std::fs::write(p, fcpxml::write(&show, &plan, &show.name))?;
+        std::fs::write(p, fcpxml::write(&show, &plan, &names.timeline, &names.multicam))?;
     }
     if let Some(p) = opt("--premiere") {
-        std::fs::write(p, xmeml::write(&show, &plan, &show.name))?;
+        std::fs::write(p, xmeml::write(&show, &plan, &names))?;
     }
     if let Some(p) = opt("--json") {
         let v = serde_json::json!({ "show": show, "found": found, "plan": plan });

@@ -14,12 +14,12 @@ const LOGIC: u32 = 2;
 
 /// 中身が同じファイルかを、大きさと更新日時で見る
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct Stamp {
-    len: u64,
-    at: u64,
+pub struct Stamp {
+    pub len: u64,
+    pub at: u64,
 }
 
-fn stamp(p: &Path) -> Option<Stamp> {
+pub fn stamp(p: &Path) -> Option<Stamp> {
     let m = std::fs::metadata(p).ok()?;
     Some(Stamp { len: m.len(), at: m.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_millis() as u64 })
 }
@@ -52,19 +52,35 @@ pub fn tag(p: &Path) -> String {
     format!("{h:016x}")
 }
 
+/// 途中で電源が落ちても前の中身が壊れないように、別の名前で書いてから置き換える
+pub fn write(to: &Path, v: &impl Serialize) -> bool {
+    let part = to.with_extension("part");
+    let _ = std::fs::create_dir_all(to.parent().unwrap_or(to));
+    serde_json::to_vec(v).is_ok_and(|b| std::fs::write(&part, b).is_ok()) && std::fs::rename(&part, to).is_ok()
+}
+
+pub fn read<T: for<'a> Deserialize<'a>>(from: &Path) -> Option<T> {
+    serde_json::from_slice(&std::fs::read(from).ok()?).ok()
+}
+
 impl Keep {
     pub fn open(dir: &Path, show: &Show) -> Keep {
         let record = show.root.join(format!("{}.drp", show.name));
         let file = dir.join("results").join(tag(&record) + ".json");
         let now = stamp(&record);
-        let book = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Book>(&b).ok()).filter(|b| b.logic == LOGIC && b.show == now).unwrap_or_default();
+        let book = read::<Book>(&file).filter(|b| b.logic == LOGIC && b.show == now).unwrap_or_default();
         Keep { file: Some(file), book: Book { logic: LOGIC, show: now, ..book } }
     }
 
-    /// 前に合わせた素材なら、その答えを入れる
+    /// 前に合わせた素材なら、その答えを入れる。いま見つからない素材も、つなぎ直したら使えるように覚えておく
     pub fn recall(&self, f: &mut File) -> bool {
-        let Some(e) = self.book.files.get(&f.path).filter(|e| Some(e.stamp) == stamp(&f.path)) else { return false };
-        (f.media, f.found, f.shift, f.used, f.state) = (Some(e.found.media.clone()), Some(e.found.clone()), e.shift, e.used, State::Done);
+        let Some(e) = self.book.files.get(&f.path) else { return false };
+        let state = match stamp(&f.path) {
+            Some(s) if s == e.stamp => State::Done,
+            Some(_) => return false,
+            None => State::Gone,
+        };
+        (f.media, f.found, f.shift, f.used, f.state) = (Some(e.found.media.clone()), Some(e.found.clone()), e.shift, e.used, state);
         true
     }
 
@@ -81,12 +97,7 @@ impl Keep {
             }
         }
         if new {
-            // 途中で電源が落ちても、前の控えが壊れないようにする
-            let part = file.with_extension("part");
-            let _ = std::fs::create_dir_all(file.parent().unwrap_or(file));
-            if serde_json::to_vec(&self.book).is_ok_and(|b| std::fs::write(&part, b).is_ok()) {
-                let _ = std::fs::rename(&part, file);
-            }
+            write(file, &self.book);
         }
     }
 }
@@ -96,13 +107,49 @@ pub struct Reopen(pub PathBuf);
 
 impl Reopen {
     pub fn write(&self, paths: &[PathBuf]) {
-        if let Ok(b) = serde_json::to_vec(paths) {
-            let _ = std::fs::write(&self.0, b);
-        }
+        write(&self.0, &paths);
     }
     pub fn take(&self) -> Vec<PathBuf> {
-        let v = std::fs::read(&self.0).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let v = read(&self.0).unwrap_or_default();
         let _ = std::fs::remove_file(&self.0);
         v
     }
+}
+
+/// 最近使った収録1つ
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Recent {
+    pub root: PathBuf,
+    pub name: String,
+    /// 保存したプロジェクトファイル
+    pub project: Option<PathBuf>,
+    pub files: Vec<PathBuf>,
+    /// 最後に使った時刻（1970年からの秒）
+    pub at: u64,
+}
+
+pub struct Recents(pub PathBuf);
+
+impl Recents {
+    pub fn all(&self) -> Vec<Recent> {
+        read(&self.0).unwrap_or_default()
+    }
+    /// いま使っている物を、いちばん上に置く
+    pub fn note(&self, r: Recent) {
+        let mut all = self.all();
+        if all.first().is_some_and(|f| Recent { at: r.at, ..f.clone() } == r && r.at < f.at + 60) {
+            return;
+        }
+        all.retain(|x| x.root != r.root || x.name != r.name);
+        all.insert(0, r);
+        all.truncate(10);
+        write(&self.0, &all);
+    }
+    pub fn clear(&self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+pub fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }

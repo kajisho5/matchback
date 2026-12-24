@@ -7,9 +7,10 @@
 //! - カメラ別の段: カメラごとに段を分け、使う所だけ有効にする。どの編集ソフトでも読める控え
 use super::xml::{El, el, url};
 use crate::show::Show;
-use crate::media::Media;
+use crate::media::{Field, Media};
 use crate::plan::{Cut, Piece, Plan};
 use crate::timecode::{Clock, Rate};
+use crate::words::Names;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -22,13 +23,19 @@ fn timecode(r: Rate, drop: bool, frame: i64) -> El {
     el("timecode").c(rate(r)).t("string", c.tc(frame)).t("frame", frame).t("displayformat", if c.drop { "DF" } else { "NDF" })
 }
 
-fn look(size: (u32, u32), r: Rate) -> El {
-    el("samplecharacteristics").c(rate(r)).t("width", size.0).t("height", size.1).t("anamorphic", "FALSE").t("pixelaspectratio", "square").t("fielddominance", "none")
+fn look(size: (u32, u32), r: Rate, field: Option<Field>) -> El {
+    let order = match field {
+        Some(Field::Top) => "upper",
+        Some(Field::Bottom) => "lower",
+        None => "none",
+    };
+    el("samplecharacteristics").c(rate(r)).t("width", size.0).t("height", size.1).t("anamorphic", "FALSE").t("pixelaspectratio", "square").t("fielddominance", order)
 }
 
 struct Doc<'a> {
     show: &'a Show,
     plan: &'a Plan,
+    names: &'a Names,
     files: Vec<PathBuf>,
     clips: usize,
     angles: Vec<String>,
@@ -52,7 +59,7 @@ impl Doc<'_> {
         }
         self.files.push(path.to_path_buf());
         let m = &self.plan.media[path];
-        let mut inside = el("media").c(el("video").c(look(m.size, m.rate)));
+        let mut inside = el("media").c(el("video").c(look(m.size, m.rate, m.field)));
         if m.channels() > 0 {
             inside = inside.c(el("audio").c(el("samplecharacteristics").t("depth", 16).t("samplerate", 48000)).t("channelcount", m.channels()));
         }
@@ -91,7 +98,7 @@ impl Doc<'_> {
     }
 
     fn sequence(&self, id: &str, name: &str, tracks: Vec<El>, sound: Vec<El>) -> El {
-        let video = el("video").c(el("format").c(look(self.show.size(), self.rate()))).all(tracks);
+        let video = el("video").c(el("format").c(look(self.show.size(), self.rate(), self.show.field()))).all(tracks);
         let audio = el("audio").t("numOutputChannels", 2).c(el("format").c(el("samplecharacteristics").t("depth", 16).t("samplerate", 48000))).all(sound);
         el("sequence")
             .a("id", id)
@@ -132,7 +139,7 @@ impl Doc<'_> {
         v.windows(2).map(|w| (w[0], w[1])).collect()
     }
 
-    fn multicam(&mut self, name: &str) -> El {
+    fn multicam(&mut self) -> El {
         let groups = self.groups();
         let mut track = el("track");
         for c in &self.plan.cuts {
@@ -151,7 +158,7 @@ impl Doc<'_> {
                     k.retime("in", a - g0);
                     k.retime("out", b - g0);
                 }
-                let mut multi = el("multiclip").a("id", format!("multi-{}", n + 1)).t("name", format!("{name} マルチカム {}", n + 1)).t("collapsed", "FALSE").t("synctype", 1);
+                let mut multi = el("multiclip").a("id", format!("multi-{}", n + 1)).t("name", format!("{} {}", self.names.multicam, n + 1)).t("collapsed", "FALSE").t("synctype", 1);
                 for (&cam, angle) in &self.plan.angles {
                     let Some(q) = self.plan.at(cam, g0) else { continue };
                     let id = format!("angle-{}-{cam}", n + 1);
@@ -168,10 +175,10 @@ impl Doc<'_> {
             }
         }
         let sound = self.sound("multi-sound");
-        self.sequence("sequence-1", name, vec![track], sound)
+        self.sequence("sequence-1", &self.names.timeline, vec![track], sound)
     }
 
-    fn stacked(&mut self, name: &str) -> El {
+    fn stacked(&mut self) -> El {
         let cuts = &self.plan.cuts;
         let mut tracks = vec![];
         for (&num, angle) in &self.plan.angles {
@@ -189,12 +196,12 @@ impl Doc<'_> {
             tracks.push(track.t("enabled", "TRUE").t("locked", "FALSE"));
         }
         let sound = self.sound("stack-sound");
-        self.sequence("sequence-2", &format!("{name}（カメラ別の段）"), tracks, sound)
+        self.sequence("sequence-2", &self.names.tracks, tracks, sound)
     }
 }
 
-pub fn write(show: &Show, plan: &Plan, name: &str) -> String {
-    let mut d = Doc { show, plan, files: vec![], clips: 0, angles: vec![] };
-    let kids = el("children").c(d.multicam(name)).c(d.stacked(name));
-    el("xmeml").a("version", "5").c(el("project").t("name", name).c(kids)).page()
+pub fn write(show: &Show, plan: &Plan, names: &Names) -> String {
+    let mut d = Doc { show, plan, names, files: vec![], clips: 0, angles: vec![] };
+    let kids = el("children").c(d.multicam()).c(d.stacked());
+    el("xmeml").a("version", "5").c(el("project").t("name", &names.timeline).c(kids)).page()
 }

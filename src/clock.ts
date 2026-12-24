@@ -55,11 +55,3 @@ export function typed(clock: Clock, origin: number, text: string): number | null
   const half = clock.day / 2;
   return n === null ? null : ((((n - origin + half) % clock.day) + clock.day) % clock.day) - half;
 }
-
-/** 長さを、読みやすい言葉にする */
-export function length(seconds: number): string {
-  const s = Math.max(0, seconds);
-  if (s >= 3600) return `${Math.floor(s / 3600)}時間${Math.floor((s % 3600) / 60)}分`;
-  if (s >= 60) return `${Math.floor(s / 60)}分${String(Math.floor(s % 60)).padStart(2, "0")}秒`;
-  return `${s.toFixed(1)}秒`;
-}

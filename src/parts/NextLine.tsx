@@ -1,17 +1,17 @@
 import type { View } from "../api";
-import { api } from "../api";
-import type { Act, Next } from "../next";
+import type { Do, Next } from "../next";
+import { t } from "../words";
 
 /** 画面のいちばん上の1行。いまやることを1つだけ言う */
-export function NextLine({ next, view, act }: { next: Next; view: View; act: (a: Act, file?: number) => void }) {
+export function NextLine({ next, view, act, update }: { next: Next; view: View; act: (a: Do, file?: number) => void; update: () => void }) {
   const u = view.update;
   return (
     <section className="flex h-11 flex-none items-center gap-2 rounded-[7px] border border-line bg-panel pr-2 pl-3 whitespace-nowrap" aria-live="polite">
-      <span className="mr-1 text-sub">{next.mark}</span>
+      <span className="mr-1 text-sub">{t.next.mark[next.mark]}</span>
       <span className="mr-2 min-w-0 truncate" title={next.text}>
         {next.text}
       </span>
-      {next.part !== undefined && next.mark === "作業中" && <Meter part={next.part} />}
+      {next.part !== undefined && next.mark === "working" && <Meter part={next.part} />}
       {next.buttons.map((b) => (
         <button key={b.act} type="button" className={`btn big ${b.go ? "go" : ""}`} disabled={!!b.why} title={b.why} onClick={() => act(b.act, next.file)}>
           {b.label}
@@ -20,13 +20,13 @@ export function NextLine({ next, view, act }: { next: Next; view: View; act: (a:
       <span className="ml-auto flex items-center gap-2 pl-4">
         {u.part !== null ? (
           <span className="flex items-center gap-2 text-sub">
-            新しいバージョンを入れています
+            {t.next.updating}
             <Meter part={u.part} short />
           </span>
         ) : (
           u.version && (
-            <button type="button" className="btn big" onClick={api.installUpdate} disabled={view.sending !== null} title={view.sending ? "DaVinciに送り終わると押せます" : "入れ替えて開き直します。入れた素材と合わせた結果は、そのまま残ります。"}>
-              バージョン{u.version}に入れ替える
+            <button type="button" className="btn big" onClick={update} disabled={view.sending !== null} title={view.sending ? t.next.updateWait : t.next.updateHint}>
+              {t.next.update(u.version)}
             </button>
           )
         )}

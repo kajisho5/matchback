@@ -1,18 +1,18 @@
 //! 窓と、Macの画面上端のメニュー。
-#[cfg(target_os = "macos")]
-use crate::Ctx;
-#[cfg(target_os = "macos")]
-use tauri::{Emitter, Wry, menu::MenuItem};
-use tauri::{App, AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+//!
+//! メニューの中身は画面（src/menu.ts）が決めて、変わるたびに送ってくる。Windowsでは、画面の中に出す。
+use tauri::{App, AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+
+const GROUND: tauri::window::Color = tauri::window::Color(8, 8, 9, 255);
 
 pub fn window(a: &mut App) -> tauri::Result<()> {
-    #[cfg(target_os = "macos")]
-    mac(a)?;
     #[allow(unused_mut)]
-    let mut w = WebviewWindowBuilder::new(a, "main", WebviewUrl::default()).title("matchback").inner_size(1440.0, 900.0).min_inner_size(1100.0, 680.0).background_color(tauri::window::Color(8, 8, 9, 255)).theme(Some(tauri::Theme::Dark));
+    let mut w = WebviewWindowBuilder::new(a, "main", WebviewUrl::default()).title("matchback").inner_size(1440.0, 900.0).min_inner_size(1100.0, 680.0).background_color(GROUND).theme(Some(tauri::Theme::Dark));
     #[cfg(target_os = "macos")]
     {
         w = w.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
+        // 押された項目の番号を、そのまま画面へ渡す
+        a.on_menu_event(|h, e| drop(h.emit_to("main", "menu", e.id().as_ref())));
     }
     let first = !a.path().app_config_dir()?.join(".window-state.json").exists();
     let w = w.build()?;
@@ -26,50 +26,94 @@ pub fn window(a: &mut App) -> tauri::Result<()> {
     Ok(())
 }
 
-/// 書き出しの項目
-#[cfg(target_os = "macos")]
-struct Write([MenuItem<Wry>; 2]);
+/// ヘルプの窓。読みながら操作できるように、別の窓にする
+pub fn help(h: &AppHandle, title: &str, section: &str) -> tauri::Result<()> {
+    let front = |w: &WebviewWindow| {
+        let _ = w.unminimize();
+        w.set_focus()
+    };
+    if let Some(w) = h.get_webview_window("help") {
+        h.emit_to("help", "section", section)?;
+        return front(&w);
+    }
+    let w = WebviewWindowBuilder::new(h, "help", WebviewUrl::App(format!("index.html#help/{section}").into())).title(title).inner_size(960.0, 720.0).min_inner_size(680.0, 440.0).background_color(GROUND).theme(Some(tauri::Theme::Dark)).build()?;
+    front(&w)
+}
 
-/// 書き出せないときは、書き出しの項目を灰色にする
-#[allow(unused_variables)]
-pub fn writable(h: &AppHandle, on: bool) {
-    #[cfg(target_os = "macos")]
-    for i in &h.state::<Write>().0 {
-        let _ = i.set_enabled(on);
+#[cfg(not(target_os = "macos"))]
+pub fn set(_: &AppHandle, _: serde_json::Value) {}
+
+#[cfg(target_os = "macos")]
+pub fn set(h: &AppHandle, menus: serde_json::Value) {
+    if let Err(e) = mac::set(h, menus) {
+        crate::log::write(&format!("menu: {e}"));
     }
 }
 
 #[cfg(target_os = "macos")]
-fn mac(a: &mut App) -> tauri::Result<()> {
-    use tauri::menu::{AboutMetadata, Menu, PredefinedMenuItem as P, Submenu};
-    let h = a.handle();
-    let item = |id: &str, text: &str, key: Option<&str>| MenuItem::with_id(h, id, text, !matches!(id, "premiere" | "fcpxml"), key);
-    let write = [item("premiere", "Premiere用に書き出す…", None)?, item("fcpxml", "DaVinci用に書き出す…", None)?];
-    let about = AboutMetadata { copyright: Some("© 2026 Shogo Kajiyama".into()), credits: Some("FFmpeg（LGPL 2.1）を同梱しています。\n素材は読むだけで、外へは送りません。".into()), ..Default::default() };
-    let menu = Menu::with_items(
-        h,
-        &[
-            &Submenu::with_items(
-                h,
-                "matchback",
-                true,
-                &[&P::about(h, Some("matchbackについて"), Some(about))?, &item("update", "新しいバージョンを確かめる…", None)?, &P::separator(h)?, &P::hide(h, Some("matchbackを隠す"))?, &P::hide_others(h, Some("ほかを隠す"))?, &P::separator(h)?, &P::quit(h, Some("matchbackを終了"))?],
-            )?,
-            &Submenu::with_items(h, "ファイル", true, &[&item("folder", "フォルダを選ぶ…", Some("CmdOrCtrl+O"))?, &P::separator(h)?, &write[0], &write[1]])?,
-            &Submenu::with_items(h, "編集", true, &[&P::cut(h, Some("カット"))?, &P::copy(h, Some("コピー"))?, &P::paste(h, Some("ペースト"))?, &P::select_all(h, Some("すべてを選択"))?])?,
-            &Submenu::with_items(h, "ウインドウ", true, &[&P::minimize(h, Some("しまう"))?, &P::fullscreen(h, Some("フルスクリーンにする"))?])?,
-            &Submenu::with_items(h, "ヘルプ", true, &[&item("help", "使い方", None)?])?,
-        ],
-    )?;
-    a.set_menu(menu)?;
-    a.manage(Write(write));
-    a.on_menu_event(|h, e| match e.id().as_ref() {
-        "update" => {
-            let c = h.state::<Ctx>();
-            crate::update::check(h.clone(), c.app.clone(), c.data.clone(), true);
+mod mac {
+    use serde::Deserialize;
+    use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem as P, Submenu};
+    use tauri::{AppHandle, Wry};
+
+    /// 画面から届く項目。形は src/menu.ts の Entry
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Item {
+        Line(String),
+        Sub { label: String, items: Vec<Item> },
+        /// OSが自分でやる項目
+        Role { role: String, label: String },
+        Act { id: String, label: String, key: Option<String>, off: bool, on: Option<bool> },
+    }
+
+    pub fn set(h: &AppHandle, menus: serde_json::Value) -> tauri::Result<()> {
+        let all: Vec<Item> = serde_json::from_value(menus)?;
+        let menu = Menu::new(h)?;
+        for i in &all {
+            menu.append(&*make(h, i)?)?;
         }
-        "help" => drop(tauri_plugin_opener::open_url("https://github.com/kajisho5/matchback#readme", None::<&str>)),
-        id => drop(h.emit("menu", id)),
-    });
-    Ok(())
+        h.set_menu(menu)?;
+        Ok(())
+    }
+
+    fn make(h: &AppHandle, i: &Item) -> tauri::Result<Box<dyn IsMenuItem<Wry>>> {
+        Ok(match i {
+            Item::Line(s) => {
+                debug_assert_eq!(s, "-");
+                Box::new(P::separator(h)?)
+            }
+            Item::Sub { label, items } => {
+                let s = Submenu::new(h, label, true)?;
+                for i in items {
+                    s.append(&*make(h, i)?)?;
+                }
+                Box::new(s)
+            }
+            Item::Role { role, label } => {
+                let l = Some(label.as_str());
+                Box::new(match role.as_str() {
+                    "hide" => P::hide(h, l)?,
+                    "hideothers" => P::hide_others(h, l)?,
+                    "showall" => P::show_all(h, l)?,
+                    "cut" => P::cut(h, l)?,
+                    "copy" => P::copy(h, l)?,
+                    "paste" => P::paste(h, l)?,
+                    "selectall" => P::select_all(h, l)?,
+                    "closewindow" => P::close_window(h, l)?,
+                    "minimize" => P::minimize(h, l)?,
+                    "maximize" => P::maximize(h, l)?,
+                    "fullscreen" => P::fullscreen(h, l)?,
+                    _ => P::separator(h)?,
+                })
+            }
+            Item::Act { id, label, key, off, on } => {
+                let key = key.as_ref().map(|k| k.replace("Mod", "CmdOrCtrl"));
+                match on {
+                    Some(on) => Box::new(CheckMenuItem::with_id(h, id, label, !off, *on, key)?),
+                    None => Box::new(MenuItem::with_id(h, id, label, !off, key)?),
+                }
+            }
+        })
+    }
 }

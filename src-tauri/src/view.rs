@@ -2,6 +2,7 @@
 use crate::desk::{Desk, File, Job, State, Trouble, Update, span};
 use engine::matching::{How, Status};
 use engine::resolve::{Now, Sent, Step};
+use engine::words::Text;
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -10,6 +11,8 @@ pub struct View {
     pub opening: bool,
     /// 先に預かっている元素材の数
     pub held: usize,
+    /// 別の物を開く前に、いまの作業をどうするかを聞く
+    pub ask: bool,
     pub show: Option<ShowView>,
     pub files: Vec<FileView>,
     /// 帯の一覧の番号。変わったら取り直す
@@ -24,6 +27,17 @@ pub struct View {
     pub changed: bool,
     pub trouble: Option<Trouble>,
     pub update: Update,
+    pub project: Option<ProjectView>,
+    /// 取り消せるか、やり直せるか
+    pub undo: bool,
+    pub redo: bool,
+}
+
+#[derive(Serialize)]
+pub struct ProjectView {
+    pub path: String,
+    /// 保存したあとで、中身が変わったか
+    pub dirty: bool,
 }
 
 #[derive(Serialize)]
@@ -43,7 +57,9 @@ pub struct ShowView {
     /// カットの始まりと、そこで本線に映るカメラ（カメラ以外なら None）
     pub cuts: Vec<i64>,
     pub shots: Vec<Option<u32>>,
-    pub notes: Vec<String>,
+    /// PGMの音声があるか
+    pub sound: bool,
+    pub notes: Vec<Text>,
 }
 
 #[derive(Serialize)]
@@ -59,7 +75,7 @@ pub struct FileView {
     pub path: String,
     pub camera: Option<u32>,
     pub state: &'static str,
-    pub note: String,
+    pub note: Text,
     pub used: bool,
     pub info: Option<Info>,
     /// 本番のどのコマから、どのコマまでか
@@ -104,12 +120,14 @@ pub fn view(d: &Desk) -> View {
         cameras: s.cameras.iter().map(|(n, c)| CameraView { n: *n, name: c.name.clone() }).collect(),
         cuts: d.plan.as_ref().map(|p| p.cuts.iter().map(|c| c.start).collect()).unwrap_or_default(),
         shots: d.plan.as_ref().map(|p| p.cuts.iter().map(|c| c.angle.filter(|a| *a != p.program)).collect()).unwrap_or_default(),
+        sound: s.program.iter().any(|p| p.media.channels() > 0),
         notes: s.notes.clone(),
     });
     View {
         rev: d.rev,
         opening: d.opening,
         held: d.held.len(),
+        ask: d.ask.is_some(),
         show,
         files: d.files.iter().map(|f| file(d, f)).collect(),
         lanes: d.lanes.rev,
@@ -122,6 +140,9 @@ pub fn view(d: &Desk) -> View {
         changed: d.changed,
         trouble: d.trouble.clone(),
         update: d.update.clone(),
+        project: d.project.as_ref().map(|p| ProjectView { path: p.to_string_lossy().into_owned(), dirty: d.dirty() }),
+        undo: d.can(true),
+        redo: d.can(false),
     }
 }
 

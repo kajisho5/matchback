@@ -6,9 +6,12 @@
 mod davinci;
 mod desk;
 mod keep;
+mod log;
 mod menu;
 mod picture;
 mod player;
+mod prefs;
+mod project;
 mod update;
 mod view;
 mod worker;
@@ -17,9 +20,12 @@ use desk::{Desk, File, Lanes, Shared, State, Trouble};
 use engine::matching::{Found, How, Status, share};
 use engine::resolve::To;
 use engine::show::Show;
-use engine::tools::Stop;
-use engine::{atem, export, folder, media};
+use engine::trouble;
+use engine::words::{Text, names};
+use engine::{atem, export, folder, media, text};
+use keep::{Recent, Recents};
 use picture::{Pair, Pictures, Sel};
+use prefs::Prefs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -35,6 +41,33 @@ pub struct Ctx {
     pub data: PathBuf,
     /// DaVinciへの命令を書く場所
     talk: PathBuf,
+    /// 小さい絵の控えの場所
+    thumbs: PathBuf,
+    prefs: Mutex<Prefs>,
+}
+
+/// 窓ができる前に、Macから渡されたファイル
+static EARLY: Mutex<Vec<PathBuf>> = Mutex::new(vec![]);
+
+/// 困りごとの文を取り出す
+fn words(e: trouble::Trouble) -> Text {
+    match e {
+        trouble::Trouble::Say(t) => t,
+        e => Text::same(e.to_string()),
+    }
+}
+
+impl Ctx {
+    /// いま使っている収録を、「最近使った収録」に書いておく
+    fn note(&self) {
+        note(&self.data, &self.app.look());
+    }
+}
+
+fn note(data: &Path, d: &Desk) {
+    if let Some(s) = &d.show {
+        Recents(data.join("recent.json")).note(Recent { root: s.root.clone(), name: s.name.clone(), project: d.project.clone(), files: d.files.iter().map(|f| f.path.clone()).collect(), at: keep::now() });
+    }
 }
 
 type Here<'a> = tauri::State<'a, Ctx>;
@@ -88,7 +121,16 @@ fn halt(c: Here) {
 /// 落とされた物、選ばれた物を受け取る。スイッチャーの収録か、カメラの元素材かは中身で見分ける。
 #[tauri::command]
 fn put(c: Here, paths: Vec<PathBuf>) {
-    take_in(&c, paths);
+    take_in(&c, paths, false);
+}
+
+/// 「いまの作業をどうするか」への答え。go なら、開こうとしていた物を開く
+#[tauri::command]
+fn answer(c: Here, go: bool) {
+    let held = c.app.change(|d| d.ask.take());
+    if let Some(paths) = held.filter(|_| go) {
+        take_in(&c, paths, true);
+    }
 }
 
 /// 中（1つ下まで）に切り替えの記録があるか
@@ -100,12 +142,22 @@ fn has_record(p: &Path) -> bool {
     drp(p) || std::fs::read_dir(p).into_iter().flatten().flatten().any(|e| e.path().is_dir() && drp(&e.path()))
 }
 
-fn take_in(c: &Ctx, paths: Vec<PathBuf>) {
+/// sure: いまの作業を片付けてよいと、人が答えた
+fn take_in(c: &Ctx, paths: Vec<PathBuf>, sure: bool) {
     let (app, data) = (c.app.clone(), c.data.clone());
     std::thread::spawn(move || {
         let mut paths = paths;
-        let empty = app.look().show.is_none();
+        let file = paths.iter().find(|p| project::is(p)).cloned();
         let mut record = paths.iter().find(|p| has_record(p)).cloned();
+        // 別の物に替わると、保存していない変更や、DaVinciへの送信が消える
+        let swap = |d: &Desk| file.is_some() || record.as_ref().is_some_and(|p| d.show.as_ref().is_some_and(|s| !s.root.starts_with(p) && !p.starts_with(&s.root)));
+        if !sure && app.change(|d| (swap(d) && (d.dirty() || d.sending.is_some())).then(|| d.ask = Some(paths.clone())).is_some()) {
+            return;
+        }
+        if let Some(p) = file {
+            return open_project(&app, &data, &p);
+        }
+        let empty = app.look().show.is_none();
         if record.is_none() && empty {
             // 収録の中のフォルダ（Video ISO Filesなど）を入れられても、外側から見つける
             record = paths.iter().find(|p| atem::find(p).is_ok()).cloned();
@@ -128,15 +180,57 @@ fn take_in(c: &Ctx, paths: Vec<PathBuf>) {
                 d.opening = false;
                 match got {
                     Ok(show) => {
+                        log::write(&format!("open {} cameras {} frames {} {}", show.root.display(), show.cameras.len(), show.total, show.clock.rate.label()));
+                        for n in &show.notes {
+                            log::write(&format!("note {n}"));
+                        }
                         paths.append(&mut d.held);
                         open(d, &app, show, &data);
                     }
-                    Err(e) => d.trouble = Some(Trouble::Show(e.to_string())),
+                    Err(e) => {
+                        log::write(&format!("open {}: {e}", p.display()));
+                        d.trouble = Some(Trouble::Show(words(e)));
+                    }
                 }
             });
+            add(&app, &paths);
+        } else if !add(&app, &paths) && !paths.is_empty() {
+            // 何も足せなかったのに黙っていると、壊れて見える
+            app.change(|d| d.trouble = Some(Trouble::Empty));
         }
-        add(&app, &paths);
+        note(&data, &app.look());
     });
+}
+
+/// プロジェクトファイルを開く
+fn open_project(app: &Arc<Shared>, data: &Path, path: &Path) {
+    if app.change(|d| std::mem::replace(&mut d.opening, true)) {
+        return;
+    }
+    let got = project::load(path);
+    app.change(|d| {
+        d.opening = false;
+        match got {
+            Ok((show, files)) => {
+                log::write(&format!("project {}", path.display()));
+                d.close();
+                open(d, app, show, data);
+                for f in files {
+                    let id = d.new_id();
+                    d.files.push(File { id, ..f });
+                }
+                d.project = Some(path.to_path_buf());
+                d.stop.again();
+                d.rebuild();
+                (d.saved, d.changed) = (d.essence(), false);
+            }
+            Err(e) => {
+                log::write(&format!("project {}: {e}", path.display()));
+                d.trouble = Some(Trouble::Project(words(e)));
+            }
+        }
+    });
+    note(data, &app.look());
 }
 
 /// 本番を机に載せて、合わせる係を働かせ始める
@@ -145,36 +239,25 @@ fn open(d: &mut Desk, app: &Arc<Shared>, show: Show, data: &Path) {
     if same {
         return;
     }
-    d.stop.stop();
-    d.send_stop.stop();
+    d.close();
     let show = Arc::new(show);
-    *d = Desk {
-        generation: d.generation + 1,
-        rev: d.rev,
-        last_id: d.last_id,
-        keep: keep::Keep::open(data, &show),
-        show: Some(show.clone()),
-        stop: Stop::default(),
-        davinci: d.davinci.take(),
-        update: d.update.clone(),
-        lanes: Arc::new(Lanes { rev: d.lanes.rev + 1, ..Default::default() }),
-        ..Default::default()
-    };
+    (d.keep, d.show) = (keep::Keep::open(data, &show), Some(show.clone()));
     d.rebuild();
     d.changed = false;
     let (app, generation, stop) = (app.clone(), d.generation, d.stop.clone());
     std::thread::spawn(move || worker::work(app, generation, show, stop));
 }
 
-/// カメラの元素材を足す
-fn add(app: &Arc<Shared>, paths: &[PathBuf]) {
+/// カメラの元素材を足す。動画が1本も無ければ false
+fn add(app: &Arc<Shared>, paths: &[PathBuf]) -> bool {
     let Some((show, generation)) = ({
         let d = app.look();
         d.show.clone().map(|s| (s, d.generation))
     }) else {
-        return;
+        return true;
     };
     let found = folder::videos(paths, &show);
+    let any = !found.is_empty();
     let new: Vec<(u32, PathBuf)> = app.change(|d| {
         if d.generation != generation {
             return vec![];
@@ -182,6 +265,9 @@ fn add(app: &Arc<Shared>, paths: &[PathBuf]) {
         let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
         let have: Vec<PathBuf> = d.files.iter().map(|f| real(&f.path)).collect();
         let fresh: Vec<PathBuf> = found.into_iter().filter(|p| !have.contains(&real(p))).collect();
+        if !fresh.is_empty() {
+            d.mark("add", 0);
+        }
         let mut ids = vec![];
         for p in fresh {
             let mut f = File::new(d.new_id(), p.clone());
@@ -206,10 +292,43 @@ fn add(app: &Arc<Shared>, paths: &[PathBuf]) {
             if let Some(f) = d.file_mut(*id) {
                 match got {
                     Ok(m) => (f.media, f.state) = (Some(m), State::Waiting),
-                    Err(e) => f.state = State::Failed(e.to_string()),
+                    Err(e) => {
+                        log::write(&format!("read {}: {e}", path.display()));
+                        f.state = if path.is_file() { State::failed(e) } else { State::Gone };
+                    }
                 }
             }
         });
+    });
+    any
+}
+
+/// 素材がいまもそこにあるかを見直す。ドライブを外したらオフラインにし、つなぎ直したら元に戻す
+fn roll_call(app: &Arc<Shared>) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let (generation, all): (u64, Vec<(u32, PathBuf, bool)>) = {
+            let d = app.look();
+            (d.generation, d.files.iter().filter(|f| matches!(f.state, State::Done | State::Gone)).map(|f| (f.id, f.path.clone(), f.state == State::Gone)).collect())
+        };
+        // ネットワークの先は、答えが返るまで何秒もかかることがある。机は止めない
+        let moved: Vec<(u32, PathBuf)> = all.into_iter().filter(|(_, p, gone)| p.is_file() == *gone).map(|(id, p, _)| (id, p)).collect();
+        for (id, path) in moved {
+            let back = path.is_file();
+            let media = if back { media::probe(&path).ok() } else { None };
+            app.change(|d| {
+                let same = d.generation == generation;
+                let Some(f) = d.file_mut(id).filter(|_| same) else { return };
+                f.state = match (back, &f.found, &media) {
+                    (false, ..) => State::Gone,
+                    (true, Some(_), _) => State::Done,
+                    (true, None, Some(_)) => State::Waiting,
+                    _ => return,
+                };
+                f.media = media.or(f.media.take());
+                d.rebuild();
+            });
+        }
     });
 }
 
@@ -217,9 +336,11 @@ fn add(app: &Arc<Shared>, paths: &[PathBuf]) {
 fn remove(c: Here, id: u32) {
     c.app.change(|d| {
         // 合わせている最中の素材なら、その仕事は次の区切りで捨てる
+        d.mark("remove", id);
         d.files.retain(|f| f.id != id);
         d.rebuild();
     });
+    c.note();
 }
 
 /// 見つからなくなった素材の場所を選び直す
@@ -229,8 +350,22 @@ fn relocate(c: Here, id: u32, path: PathBuf) {
     std::thread::spawn(move || {
         let got = media::probe(&path);
         app.change(|d| {
+            d.mark("relocate", id);
             if let Some(f) = d.file_mut(id) {
-                *f = File { media: got.as_ref().ok().cloned(), state: got.map_or_else(|e| State::Failed(e.to_string()), |_| State::Waiting), ..File::new(id, path) };
+                // 同じ中身を別の場所に移しただけなら、合わせ直さなくて済む
+                let same = match (&f.found, &got) {
+                    (Some(x), Ok(m)) => x.media.frames == m.frames && x.media.rate == m.rate && x.media.size == m.size,
+                    _ => false,
+                };
+                if same {
+                    let m = got.unwrap();
+                    if let Some(x) = &mut f.found {
+                        x.media.path = path.clone();
+                    }
+                    (f.path, f.media, f.state) = (path, Some(m), State::Done);
+                } else {
+                    *f = File { media: got.as_ref().ok().cloned(), state: got.map_or_else(State::failed, |_| State::Waiting), ..File::new(id, path) };
+                }
             }
             d.rebuild();
         });
@@ -259,6 +394,7 @@ fn resume(c: Here) {
 #[tauri::command]
 fn retry(c: Here, id: u32) {
     c.app.change(|d| {
+        d.mark("retry", id);
         if let Some(f) = d.file_mut(id).filter(|f| f.media.is_some()) {
             (f.state, f.found, f.shift, f.check) = (State::Waiting, None, 0, false);
         }
@@ -271,6 +407,7 @@ fn retry(c: Here, id: u32) {
 #[tauri::command]
 fn use_file(c: Here, id: u32, used: bool) {
     c.app.change(|d| {
+        d.mark("use", id);
         if let Some(f) = d.file_mut(id) {
             f.used = used;
         }
@@ -282,9 +419,10 @@ fn use_file(c: Here, id: u32, used: bool) {
 #[tauri::command]
 fn set_camera(c: Here, id: u32, camera: u32) {
     c.app.change(|d| {
+        d.mark("camera", id);
         if let Some(f) = d.file_mut(id) {
             if let Some(x) = &mut f.found {
-                (x.camera, x.status, x.worst, x.note) = (Some(camera), Status::Undecided, None, String::new());
+                (x.camera, x.status, x.worst, x.note) = (Some(camera), Status::Undecided, None, Text::default());
                 x.hits.clear();
                 x.how = How::Picture;
                 f.check = true;
@@ -300,6 +438,7 @@ fn set_camera(c: Here, id: u32, camera: u32) {
 #[tauri::command]
 fn nudge(c: Here, id: u32, by: i64) {
     c.app.change(|d| {
+        d.mark("nudge", id);
         if let Some(f) = d.file_mut(id).filter(|f| f.found.is_some()) {
             f.shift += by;
         }
@@ -312,6 +451,7 @@ fn nudge(c: Here, id: u32, by: i64) {
 fn start_at(c: Here, id: u32, at: i64) {
     c.app.change(|d| {
         let Some(show) = d.show.clone() else { return };
+        d.mark("start", id);
         if let Some(f) = d.file_mut(id) {
             if let Some(p) = f.place(show.fps()) {
                 f.shift += at - p.begins(show.fps()).round() as i64;
@@ -328,8 +468,9 @@ fn decide(c: Here, id: u32) {
         let Some(show) = d.show.clone() else { return };
         let Some(p) = d.file(id).and_then(|f| f.place(show.fps())).filter(|p| p.camera.is_some()) else { return };
         let slope = d.slope(p.camera.unwrap_or(0));
+        d.mark("decide", id);
         if let Some(f) = d.file_mut(id) {
-            f.found = Some(Found { how: How::Hand, status: Status::Matched, hits: vec![], worst: None, slope, note: String::new(), ..p });
+            f.found = Some(Found { how: How::Hand, status: Status::Matched, hits: vec![], worst: None, slope, note: Text::default(), ..p });
             (f.shift, f.check) = (0, true);
         }
         d.paused = false;
@@ -340,14 +481,16 @@ fn decide(c: Here, id: u32) {
 
 // ---- 渡す
 
+/// 窓に戻ってきたとき。素材と、DaVinciのようすを見直す
 #[tauri::command]
 fn look(c: Here) {
+    roll_call(&c.app);
     davinci::look(&c.app, c.talk.clone());
 }
 
 #[tauri::command]
-fn send(c: Here, to: To, expect: Option<String>) {
-    davinci::send(&c.app, to, expect, c.talk.clone());
+fn send(c: Here, to: To, expect: Option<String>, en: bool) {
+    davinci::send(&c.app, to, expect, en, c.talk.clone());
 }
 
 #[tauri::command]
@@ -357,21 +500,177 @@ fn stop_sending(c: Here) {
 
 /// 編集ソフトで読み込むファイルを書く。書けなかったら、理由を知らせの窓に出す
 #[tauri::command]
-fn write(c: Here, kind: String, path: PathBuf) -> Result<(), ()> {
+fn write(c: Here, kind: String, path: PathBuf, en: bool) -> Result<(), ()> {
     let (show, plan) = {
         let d = c.app.look();
         (d.show.clone(), d.plan.clone())
     };
     let (Some(show), Some(plan)) = (show, plan) else { return Err(()) };
-    let name = format!("{} 元素材", show.name);
-    let text = if kind == "premiere" { export::xmeml::write(&show, &plan, &name) } else { export::fcpxml::write(&show, &plan, &name) };
-    std::fs::write(&path, text).map_err(|e| c.app.change(|d| d.trouble = Some(Trouble::Export(format!("この場所には書き込めませんでした。別の場所を選んでください。（{e}）")))))
+    let n = names(&show.name, en);
+    let xml = if kind == "premiere" { export::xmeml::write(&show, &plan, &n) } else { export::fcpxml::write(&show, &plan, &n.timeline, &n.multicam) };
+    let done = std::fs::write(&path, xml);
+    log::write(&format!("export {kind} {}: {done:?}", path.display()));
+    done.map_err(|e| c.app.change(|d| d.trouble = Some(Trouble::Export(text!("この場所には書き出せません。別の場所を選んでください。（{e}）", "The file can't be written here. Choose another location. ({e})")))))
 }
 
-/// いま書き出せるか。Macのメニューの項目を、押せる・押せないに替える
+// ---- プロジェクトファイル
+
+/// 保存する。path が無ければ、いま開いているファイルに上書きする
 #[tauri::command]
-fn writable(handle: AppHandle, on: bool) {
-    menu::writable(&handle, on);
+fn save(c: Here, path: Option<PathBuf>) -> bool {
+    let done = c.app.change(|d| {
+        let Some(to) = path.or(d.project.clone()) else { return false };
+        match project::save(d, &to) {
+            Ok(()) => {
+                (d.project, d.saved) = (Some(to), d.essence());
+                true
+            }
+            Err(e) => {
+                d.trouble = Some(Trouble::Project(words(e)));
+                false
+            }
+        }
+    });
+    c.note();
+    done
+}
+
+/// 収録を閉じて、最初の画面に戻る
+#[tauri::command]
+fn close_show(c: Here) {
+    c.app.change(Desk::close);
+}
+
+#[tauri::command]
+fn step(c: Here, back: bool) {
+    c.app.change(|d| d.step(back));
+}
+
+/// 最近使った物の1行。place は、プロジェクトファイルか、収録のフォルダ
+#[derive(serde::Serialize)]
+struct RecentView {
+    name: String,
+    root: PathBuf,
+    place: PathBuf,
+    clips: usize,
+    at: u64,
+    /// いまもそこにあるか
+    here: bool,
+}
+
+/// 開くときに入れる物。プロジェクトファイルが無くなっていたら、収録と素材を入れ直す
+fn again(r: &Recent) -> Vec<PathBuf> {
+    match r.project.as_ref().filter(|p| p.exists()) {
+        Some(p) => vec![p.clone()],
+        None => std::iter::once(&r.root).chain(&r.files).cloned().collect(),
+    }
+}
+
+#[tauri::command(async)]
+fn recents(c: Here) -> Vec<RecentView> {
+    let line = |r: Recent| {
+        let place = again(&r).swap_remove(0);
+        RecentView { name: r.project.as_ref().and_then(|p| p.file_stem()).map_or(r.name, |s| s.to_string_lossy().into_owned()), root: r.root, here: place.exists(), place, clips: r.files.len(), at: r.at }
+    };
+    Recents(c.data.join("recent.json")).all().into_iter().map(line).collect()
+}
+
+#[tauri::command]
+fn open_recent(c: Here, root: PathBuf, place: PathBuf) {
+    if let Some(r) = Recents(c.data.join("recent.json")).all().iter().find(|r| r.root == root && again(r)[0] == place) {
+        take_in(&c, again(r), false);
+    }
+}
+
+#[tauri::command]
+fn forget_recents(c: Here) {
+    Recents(c.data.join("recent.json")).clear();
+}
+
+// ---- 設定と、アプリのこと
+
+/// 設定と、このパソコンの言葉（ja-JP など）
+#[tauri::command]
+fn prefs(c: Here) -> (Prefs, String) {
+    (c.prefs.lock().unwrap().clone(), sys_locale::get_locale().unwrap_or_default())
+}
+
+/// 設定を替える。ヘルプの窓も、同じ言葉に替わる
+#[tauri::command]
+fn set_prefs(handle: AppHandle, c: Here, prefs: Prefs) {
+    prefs.save(&c.data);
+    let _ = handle.emit("prefs", &prefs);
+    *c.prefs.lock().unwrap() = prefs;
+}
+
+/// 小さい絵の控えの大きさ（バイト）
+#[tauri::command(async)]
+fn cache_size(c: Here) -> u64 {
+    fn sum(d: &Path) -> u64 {
+        std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.metadata().map_or(0, |m| if m.is_dir() { sum(&e.path()) } else { m.len() })).sum()
+    }
+    sum(&c.thumbs)
+}
+
+#[tauri::command(async)]
+fn clear_cache(c: Here) {
+    let _ = std::fs::remove_dir_all(&c.thumbs);
+}
+
+#[tauri::command]
+fn version(handle: AppHandle) -> String {
+    handle.package_info().version.to_string()
+}
+
+/// 決まったページだけを開く
+#[tauri::command]
+fn page(handle: AppHandle, name: String, en: bool) {
+    let home = "https://github.com/kajisho5/matchback";
+    let to = match name.as_str() {
+        "home" => home.to_string(),
+        "releases" => format!("{home}/releases"),
+        "report" => format!("{home}/issues/new?template={}.yml&version={}&os={}", if en { "bug-en" } else { "bug-ja" }, handle.package_info().version, std::env::consts::OS),
+        _ => return,
+    };
+    let _ = tauri_plugin_opener::open_url(to, None::<&str>);
+}
+
+/// 同梱しているソフトウェアのライセンスを、文字を読むアプリで開く
+#[tauri::command]
+fn licenses(handle: AppHandle) {
+    if let Ok(d) = handle.path().resource_dir() {
+        let _ = tauri_plugin_opener::open_path(d.join("licenses.txt"), None::<&str>);
+    }
+}
+
+#[tauri::command(async)]
+fn help(handle: AppHandle, title: String, section: String) {
+    let _ = menu::help(&handle, &title, &section);
+}
+
+/// Macの画面上端のメニュー。画面が中身を決めて、変わるたびに送ってくる
+#[tauri::command]
+fn menu(handle: AppHandle, menus: serde_json::Value) {
+    menu::set(&handle, menus);
+}
+
+#[tauri::command]
+fn show_log() {
+    if let Some(f) = log::file() {
+        let _ = tauri_plugin_opener::reveal_item_in_dir(f);
+    }
+}
+
+/// 新しいバージョンを確かめる。無いときも返事をする
+#[tauri::command]
+fn check_update(handle: AppHandle, c: Here) {
+    update::check(handle, c.app.clone(), c.data.clone(), true);
+}
+
+#[tauri::command]
+fn quit(handle: AppHandle, c: Here) {
+    c.app.change(|d| d.stop.stop());
+    handle.exit(0);
 }
 
 #[tauri::command]
@@ -414,7 +713,7 @@ fn main() {
                 let _ = w.unminimize();
                 let _ = w.set_focus();
             }
-            take_in(&h.state::<Ctx>(), given(args.into_iter().skip(1), Path::new(&cwd)));
+            take_in(&h.state::<Ctx>(), given(args.into_iter().skip(1), Path::new(&cwd)), false);
         }))
         .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(tauri_plugin_window_state::StateFlags::all() - tauri_plugin_window_state::StateFlags::VISIBLE - tauri_plugin_window_state::StateFlags::DECORATIONS).build())
         .plugin(tauri_plugin_dialog::init())
@@ -439,25 +738,43 @@ fn main() {
             let data = a.path().app_local_data_dir()?;
             let talk = a.path().app_cache_dir()?.join("davinci");
             let _ = std::fs::create_dir_all(&data);
-            let _ = pics.set(Pictures::new(shared.clone(), a.path().app_cache_dir()?.join("thumbs")));
-            let ctx = Ctx { app: shared.clone(), player: Mutex::new(None), data: data.clone(), talk };
+            log::start(&data);
+            let thumbs = a.path().app_cache_dir()?.join("thumbs");
+            let _ = pics.set(Pictures::new(shared.clone(), thumbs.clone()));
+            let prefs = Prefs::load(&data);
+            let check = prefs.check;
+            let ctx = Ctx { app: shared.clone(), player: Mutex::new(None), data: data.clone(), talk, thumbs, prefs: Mutex::new(prefs) };
             menu::window(a)?;
             tell(shared.clone(), h.clone());
             // アップデートで開き直したときと、アイコンに素材を落として開いたとき
             let mut first = keep::Reopen(data.join("reopen.json")).take();
             first.extend(given(std::env::args().skip(1), &std::env::current_dir().unwrap_or_default()));
+            first.append(&mut EARLY.lock().unwrap());
             if !first.is_empty() {
-                take_in(&ctx, first);
+                take_in(&ctx, first, false);
             }
-            update::check(h, shared.clone(), data, false);
+            if check {
+                update::check(h, shared.clone(), data, false);
+            }
             a.manage(ctx);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            view, lanes, wave, pair, play, playing, halt, put, remove, relocate, pause, resume, retry, use_file, set_camera, nudge, start_at, decide, look, send, stop_sending, write, writable, close_trouble, reveal, install_update
+            view, lanes, wave, pair, play, playing, halt, put, remove, relocate, pause, resume, retry, use_file, set_camera, nudge, start_at, decide, look, send, stop_sending, write, close_trouble, reveal, install_update, save, close_show, step, recents, open_recent, forget_recents, prefs, set_prefs, cache_size, clear_cache, version, page, licenses, help, menu, show_log, check_update, quit, answer
         ])
-        .run(tauri::generate_context!())
-        .expect("matchbackを起動できませんでした");
+        .build(tauri::generate_context!())
+        .expect("matchbackを起動できませんでした")
+        .run(|_h, _e| {
+            // Macで、プロジェクトファイルをダブルクリックしたとき。起動の途中なら、用意ができてから開く
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = _e {
+                let paths: Vec<PathBuf> = urls.iter().filter_map(|u| u.to_file_path().ok()).collect();
+                match _h.try_state::<Ctx>() {
+                    Some(c) => take_in(&c, paths, false),
+                    None => EARLY.lock().unwrap().extend(paths),
+                }
+            }
+        });
 }
 
 /// 起動のときに渡された場所

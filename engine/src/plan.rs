@@ -182,7 +182,7 @@ pub fn build(show: &Show, found: &[&Found]) -> Plan {
         plan.angles.insert(cam, Angle { name: c.name.clone(), pieces: full });
     }
     let pieces = show.program.iter().filter(|p| p.start < show.total).map(|p| Piece { start: p.start, end: p.end().min(show.total), path: p.media.path.clone(), src: 0, kind: Kind::Program }).collect();
-    plan.angles.insert(plan.program, Angle { name: "Program".into(), pieces });
+    plan.angles.insert(plan.program, Angle { name: "PGM".into(), pieces });
     plan.media.extend(show.program.iter().map(|p| (p.media.path.clone(), p.media.clone())));
     for (i, s) in show.shots.iter().enumerate() {
         let next = show.shots.get(i + 1);

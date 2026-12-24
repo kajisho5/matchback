@@ -3,6 +3,9 @@ import type { Fill, Lanes, Sel, Show, View } from "../api";
 import { thumbUrl } from "../api";
 import { Clock, fpsOf, typed } from "../clock";
 import { IconButton } from "../icons";
+import { clipMenu, type Commands } from "../menu";
+import { t } from "../words";
+import { useRightClick } from "./Shell";
 import { Typed } from "./Typed";
 
 const HEAD = 184;
@@ -11,6 +14,9 @@ const AIR = 62;
 const COLOR: Record<Fill, [string, string]> = { original: ["#1f4f3b", "#4cc38a"], live: ["#36363b", "#8d8d96"], undecided: ["#6b4a2a", "#ffab5e"] };
 /** 目盛りと小さい絵を並べる間隔の候補（秒） */
 const STEPS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 30, 60, 120, 300, 600, 1200, 1800, 3600];
+
+/** メニューからタイムラインを広げる・縮めるための受け口。0は全体 */
+export type Zoom = { by: (d: -1 | 0 | 1) => void };
 
 /** 小さい絵の控え。同じ本番の間だけ使い回す */
 class Thumbs {
@@ -55,9 +61,10 @@ function after(l: [number, unknown][], frame: number): number {
   return a;
 }
 
-type Props = { view: View; lanes: Lanes; wave: Uint8Array; sel: Sel; choose: (s: Sel) => void; k: number; seek: (k: number) => void; playing: boolean; act: boolean; inside: { time: string; press: () => void } | null };
+type Props = { view: View; lanes: Lanes; wave: Uint8Array; sel: Sel; choose: (s: Sel) => void; k: number; seek: (k: number) => void; playing: boolean; act: boolean; inside: { time: string; press: () => void } | null; zoomer: React.RefObject<Zoom | null>; canZoom: (out: boolean, into: boolean) => void; commands: React.RefObject<Commands> };
 
-export function Timeline({ view, lanes, wave, sel, choose, k, seek, playing, act, inside }: Props) {
+export function Timeline({ view, lanes, wave, sel, choose, k, seek, playing, act, inside, zoomer, canZoom, commands }: Props) {
+  const right = useRightClick();
   const show = view.show!;
   const fps = fpsOf(show);
   const clock = useMemo(() => new Clock(show, show.drop), [show.num, show.den, show.drop]);
@@ -105,6 +112,11 @@ export function Timeline({ view, lanes, wave, sel, choose, k, seek, playing, act
     setZoom(to);
     setLeft(Math.max(0, f * ((w * to) / show.total) - at));
   };
+
+  // 再生位置を真ん中にして、広げる・縮める。0は全体
+  const by = (d: -1 | 0 | 1) => (d === 0 ? (setZoom(1), setLeft(0)) : zoomTo(zoom * 1.6 ** d, Math.max(0, Math.min(w, X(k)))));
+  zoomer.current = { by };
+  useEffect(() => canZoom(zoom > 1, zoom < max), [zoom > 1, zoom < max]); // eslint-disable-line
 
   // 再生中や、キーで動かして外へ出たら、追いかける
   useEffect(() => {
@@ -246,6 +258,15 @@ export function Timeline({ view, lanes, wave, sel, choose, k, seek, playing, act
     const r = canvas.current!.getBoundingClientRect();
     return { f: Math.max(0, Math.min(show.total - 1, Math.floor((e.clientX - r.left + x0) / px))), y: e.clientY - r.top };
   };
+  /** その場所にある物 */
+  const under = (f: number, y: number): Sel | null => {
+    if (y < RULER) return null;
+    if (y < RULER + AIR) return { kind: "air" };
+    const cam = cams[Math.floor((y - RULER - AIR) / rowH)];
+    if (cam === undefined) return null;
+    const b = lanes.cameras[cam]?.find((x) => x.a <= f && f < x.b);
+    return b?.file != null ? { kind: "file", id: b.file } : { kind: "camera", n: cam };
+  };
   const drag = useRef(false);
   const down = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
@@ -253,12 +274,8 @@ export function Timeline({ view, lanes, wave, sel, choose, k, seek, playing, act
     e.currentTarget.setPointerCapture(e.pointerId);
     drag.current = true;
     seek(f);
-    if (y < RULER) return;
-    if (y < RULER + AIR) return choose({ kind: "air" });
-    const cam = cams[Math.floor((y - RULER - AIR) / rowH)];
-    if (cam === undefined) return;
-    const b = lanes.cameras[cam]?.find((x) => x.a <= f && f < x.b);
-    choose(b?.file != null ? { kind: "file", id: b.file } : { kind: "camera", n: cam });
+    const it = under(f, y);
+    if (it) choose(it);
   };
 
   // 指で広げる・縮める、横に送る
@@ -281,21 +298,20 @@ export function Timeline({ view, lanes, wave, sel, choose, k, seek, playing, act
   const x = X(k);
   const name = (cam: number) => {
     const mine = list.filter((f) => f.camera === cam && f.used && (f.state === "matched" || f.state === "hand" || f.state === "undecided")).sort((a, b) => (a.span?.[0] ?? 0) - (b.span?.[0] ?? 0));
-    if (mine.length === 0) return view.job || !view.ready ? "収録のまま" : "元素材なし";
-    const quiet = mine.every((f) => f.info && !f.info.sound) ? "（音なし）" : "";
-    return mine.length > 1 ? `${mine[0].name} ほか${mine.length - 1}本${quiet}` : mine[0].name + quiet;
+    if (mine.length === 0) return view.job || !view.ready ? t.timeline.still : t.timeline.none;
+    return mine[0].name + (mine.length > 1 ? t.timeline.more(mine.length - 1) : "") + (mine.every((f) => f.info && !f.info.sound) ? t.timeline.silent : "");
   };
   const mark = (on: boolean) => (on ? "chosen" : "hover:bg-hover");
 
   return (
-    <section className={`frame ${act ? "act" : ""}`} data-panel="timeline" aria-label="タイムライン">
+    <section className={`frame ${act ? "act" : ""}`} data-panel="timeline" aria-label={t.timeline.title}>
       <div className="tabs">
         <div className="tab">
           <span className="truncate">{show.name}</span>
         </div>
         <div className="flex items-center gap-1 pr-2 text-sub">
-          <IconButton n="out" s={16} label="縮める（−）" why="いま、全体が見えています" disabled={zoom <= 1} onClick={() => zoomTo(zoom / 1.6, Math.max(0, Math.min(w, x)))} />
-          <IconButton n="zin" s={16} label="広げる（＋）" why="これより細かくは広げられません" disabled={zoom >= max} onClick={() => zoomTo(zoom * 1.6, Math.max(0, Math.min(w, x)))} />
+          <IconButton n="out" s={16} label={t.timeline.out} why={t.timeline.outWhy} disabled={zoom <= 1} onClick={() => by(-1)} />
+          <IconButton n="zin" s={16} label={t.timeline.in} why={t.timeline.inWhy} disabled={zoom >= max} onClick={() => by(1)} />
         </div>
       </div>
       <div ref={box} className="scroll relative min-h-0 flex-1 overflow-x-hidden">
@@ -306,8 +322,8 @@ export function Timeline({ view, lanes, wave, sel, choose, k, seek, playing, act
                 show={clock.tc(show.origin + k)}
                 value={clock.tc(show.origin + k)}
                 width={83}
-                label="再生位置の時刻"
-                hint="時刻を打ち込んで移れます"
+                label={t.timeline.head}
+                hint={t.timeline.typeHint}
                 put={(s) => {
                   const at = typed(clock, show.origin, s);
                   if (at !== null) seek(at);
@@ -315,18 +331,18 @@ export function Timeline({ view, lanes, wave, sel, choose, k, seek, playing, act
                 }}
               />
               {inside && (
-                <button type="button" className="tap px-1 text-sub" title="いま見ている元素材の中の時刻。押すと、その素材を選びます" onClick={inside.press}>
+                <button type="button" className="tap px-1 text-sub" title={t.timeline.inside} onClick={inside.press}>
                   {inside.time}
                 </button>
               )}
             </div>
             <button type="button" className={`flex w-full flex-col justify-center border-b border-line px-2 text-left ${mark(sel.kind === "air")}`} style={{ height: AIR }} onClick={() => choose({ kind: "air" })}>
-              <b className="leading-4 font-semibold">本線</b>
-              <small className="text-[11px] leading-[14px] text-sub">{show.notes.some((n) => n.includes("音は入りません")) ? "音はありません" : "音は収録の本線を使う"}</small>
+              <b className="leading-4 font-semibold">PGM</b>
+              <small className="text-[11px] leading-[14px] text-sub">{show.sound ? t.timeline.pgmAudio : t.timeline.noAudio}</small>
             </button>
             {cams.map((n) => (
               <button key={n} type="button" className={`flex w-full border-b border-line px-2 text-left ${rowH > 34 ? "flex-col justify-center" : "items-center gap-1.5"} ${mark(row === n)}`} style={{ height: rowH }} title={name(n)} onClick={() => choose({ kind: "camera", n })}>
-                <b className="flex-none leading-4 font-semibold">{n}カメ</b>
+                <b className="flex-none leading-4 font-semibold">{t.camera(n)}</b>
                 <small className="block max-w-full min-w-0 truncate text-[11px] leading-[14px] text-sub">{name(n)}</small>
               </button>
             ))}
@@ -337,7 +353,7 @@ export function Timeline({ view, lanes, wave, sel, choose, k, seek, playing, act
               className="block"
               style={{ width: w, height: tall }}
               role="slider"
-              aria-label="再生位置"
+              aria-label={t.timeline.head}
               aria-valuemin={0}
               aria-valuemax={show.total}
               aria-valuenow={k}
@@ -346,6 +362,12 @@ export function Timeline({ view, lanes, wave, sel, choose, k, seek, playing, act
               onPointerMove={(e) => drag.current && seek(at(e).f)}
               onPointerUp={() => (drag.current = false)}
               onPointerCancel={() => (drag.current = false)}
+              onContextMenu={(e) => {
+                const { f, y } = at(e);
+                const it = under(f, y);
+                if (it) choose(it);
+                if (it?.kind === "file") right(e, () => clipMenu(commands.current));
+              }}
             />
             {x >= -6 && x <= w + 6 && (
               <>

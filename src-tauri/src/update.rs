@@ -58,7 +58,10 @@ pub fn install(h: AppHandle, app: Arc<Shared>, data: PathBuf) {
             }
             let paths: Vec<PathBuf> = {
                 let d = app.look();
-                d.show.iter().map(|s| s.root.clone()).chain(d.files.iter().map(|f| f.path.clone())).collect()
+                match &d.project {
+                    Some(p) => vec![p.clone()],
+                    None => d.show.iter().map(|s| s.root.clone()).chain(d.files.iter().map(|f| f.path.clone())).collect(),
+                }
             };
             if !paths.is_empty() {
                 Reopen(data.join("reopen.json")).write(&paths);

@@ -1,37 +1,69 @@
 import { Fragment } from "react";
+import type { Recent } from "../api";
 import { Icon, type IconName } from "../icons";
+import { lang, t } from "../words";
 
-type Row = [IconName, number, string, string, ("drop" | "head" | "")?, string?];
-
-const LEFT: Row[] = [
-  ["folder", 0, "公演の名前", "これをドロップ", "drop", "text-yellow"],
-  ["doc", 1, "公演の名前.drp", "切り替えの記録"],
-  ["video", 1, "公演の名前 01.mp4", "本線"],
-  ["folder", 1, "Video ISO Files", "カメラごとの映像"],
-  ["folder", 1, "Audio Source Files", "音"],
-];
-const RIGHT: Row[] = [
-  ["folder", 0, "1カメ", "", "head"],
-  ["video", 1, "A001_0821.MOV", "", "", "text-original"],
-  ["folder", 0, "2カメ", "", "head"],
-  ["video", 1, "C0001.MP4", "", "", "text-original"],
-  ["video", 1, "C0002.MP4", "", "", "text-original"],
-];
+type Row = { icon: IconName; deep: number; name: string; note?: string; kind?: "drop" | "head"; color?: string };
 
 /** 何も入っていないときの画面。どのフォルダを入れるかを、中身の見本で示す */
-export function Start({ over, held, pick }: { over: boolean; held: number; pick: () => void }) {
+export function Start({ over, held, recents, pick, open, clear }: { over: boolean; held: number; recents: Recent[]; pick: () => void; open: (r: Recent) => void; clear: () => void }) {
+  const w = t.start;
+  const left: Row[] = [
+    { icon: "folder", deep: 0, name: w.show, note: w.this, kind: "drop", color: "text-yellow" },
+    { icon: "doc", deep: 1, name: `${w.show}.drp`, note: w.drp },
+    { icon: "video", deep: 1, name: `${w.show} 01.mp4`, note: w.pgm },
+    { icon: "folder", deep: 1, name: "Video ISO Files", note: w.iso },
+    { icon: "folder", deep: 1, name: "Audio Source Files", note: w.audio },
+  ];
+  const right: Row[] = [
+    { icon: "folder", deep: 0, name: t.camera(1), kind: "head" },
+    { icon: "video", deep: 1, name: "A001_0821.MOV", color: "text-original" },
+    { icon: "folder", deep: 0, name: t.camera(2), kind: "head" },
+    { icon: "video", deep: 1, name: "C0001.MP4", color: "text-original" },
+    { icon: "video", deep: 1, name: "C0002.MP4", color: "text-original" },
+  ];
   return (
     <>
       <div className="grid min-h-0 flex-1 grid-cols-2 gap-1.5">
-        <Drop tab="スイッチャーの収録" act head="いちばん外側のフォルダをドロップ" hint="スイッチャーが作ったままの形で入れてください。" rows={LEFT} foot="いまは、ATEMのISO収録に対応しています。" pick={pick} />
-        <Drop tab="カメラの元素材" act={over || held > 0} head={held ? `${held}本を預かりました` : "全カメラぶんをまとめてドロップ"} hint={held ? "スイッチャーの収録を入れると、合わせ始めます。足りないカメラがあれば、続けてドロップできます。" : "名前はそのままで大丈夫です。カメラは自動で見分けます。"} rows={RIGHT} pick={pick} />
+        <Drop tab={w.left} act head={w.leftHead} hint={w.leftHint} rows={left} foot={w.models} pick={pick} />
+        <Drop tab={w.right} act={over || held > 0} head={held ? w.heldHead(held) : w.rightHead} hint={held ? w.heldHint : w.rightHint} rows={right} pick={pick} />
       </div>
-      <Ghost />
+      <section className="frame h-[min(300px,30vh)] flex-none" aria-label={recents.length ? w.recents : undefined} aria-hidden={recents.length ? undefined : true}>
+        <div className="tabs">
+          <div className="tab">{recents.length ? w.recents : t.timeline.title}</div>
+          {recents.length > 0 && (
+            <button type="button" className="tap mr-1 h-6 self-center px-2 text-[12px] text-sub" onClick={clear}>
+              {w.clear}
+            </button>
+          )}
+        </div>
+        {recents.length ? <Recents all={recents} open={open} /> : <Ghost />}
+      </section>
     </>
   );
 }
 
-/** これから並ぶ物の影。カットの長さの並び（コマ）と、そこに映るカメラ */
+/** 最近使った物。押すと、続きから開く */
+function Recents({ all, open }: { all: Recent[]; open: (r: Recent) => void }) {
+  const day = new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeStyle: "short" });
+  return (
+    <div className="scroll min-h-0 flex-1 py-1">
+      {all.map((r) => (
+        <button key={r.root + r.place} type="button" className="grid h-8 w-full grid-cols-[16px_minmax(0,1fr)_110px_190px_minmax(0,1.4fr)] items-center gap-x-3 px-3 text-left whitespace-nowrap hover:bg-hover disabled:text-sub disabled:opacity-60 disabled:hover:bg-transparent" disabled={!r.here} title={r.here ? r.place : `${t.start.gone}\n${r.place}`} onClick={() => open(r)}>
+          <span className="text-sub">
+            <Icon n={r.place.endsWith(".matchback") ? "doc" : "folder"} />
+          </span>
+          <span className="truncate font-medium">{r.name}</span>
+          <span className="text-sub">{t.start.clips(r.clips)}</span>
+          <span className="text-sub">{r.here ? day.format(r.at * 1000) : t.start.gone}</span>
+          <span className="truncate font-mono text-[12px] text-sub">{r.place}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** これから並ぶ物の影。カットの長さの並び（フレーム）と、そこに出るカメラ */
 const CUTS: [number, number][] = [[312, 1], [286, 3], [307, 2], [450, 1], [435, 4], [414, 3], [229, 2], [438, 4], [436, 1], [252, 2], [257, 3], [304, 1], [257, 4], [325, 2], [358, 1], [340, 3], [360, 0], [255, 2], [405, 4], [468, 1], [232, 2], [335, 3], [322, 2], [353, 4], [381, 1], [279, 3], [210, 2]];
 const TOTAL = CUTS.reduce((a, c) => a + c[0], 0);
 
@@ -43,22 +75,17 @@ function Ghost() {
     return c;
   });
   return (
-    <section className="frame h-[min(300px,40.5vh)] flex-none" aria-hidden="true">
-      <div className="tabs">
-        <div className="tab">タイムライン</div>
-      </div>
-      <div className="grid min-h-0 flex-1 grid-cols-[184px_minmax(0,1fr)] grid-rows-[28px_62fr_44fr_44fr_44fr_44fr]">
-        {[-1, 0, 1, 2, 3, 4].map((row) => (
-          <Fragment key={row}>
-            <div className={`border-r border-b border-line ${row < 0 ? "bg-bar" : ""}`} />
-            <div className={`relative border-b border-line ${row < 0 ? "bg-bar" : ""}`}>
-              {row < 0 && Array.from({ length: 15 }, (_, i) => <i key={i} className="absolute top-0 h-full w-px bg-line" style={{ left: `${(i / 15) * 100}%` }} />)}
-              {row >= 0 && cuts.filter((c) => row === 0 || c.cam === row).map((c) => <i key={c.left} className={`absolute top-1 bottom-1 ${row ? "rounded-[3px] bg-[#1e1e21]" : "bg-[#1a1a1d]"}`} style={{ left: c.left, width: c.width }} />)}
-            </div>
-          </Fragment>
-        ))}
-      </div>
-    </section>
+    <div className="grid min-h-0 flex-1 grid-cols-[184px_minmax(0,1fr)] grid-rows-[28px_62fr_44fr_44fr_44fr_44fr]">
+      {[-1, 0, 1, 2, 3, 4].map((row) => (
+        <Fragment key={row}>
+          <div className={`border-r border-b border-line ${row < 0 ? "bg-bar" : ""}`} />
+          <div className={`relative border-b border-line ${row < 0 ? "bg-bar" : ""}`}>
+            {row < 0 && Array.from({ length: 15 }, (_, i) => <i key={i} className="absolute top-0 h-full w-px bg-line" style={{ left: `${(i / 15) * 100}%` }} />)}
+            {row >= 0 && cuts.filter((c) => row === 0 || c.cam === row).map((c) => <i key={c.left} className={`absolute top-1 bottom-1 ${row ? "rounded-[3px] bg-[#1e1e21]" : "bg-[#1a1a1d]"}`} style={{ left: c.left, width: c.width }} />)}
+          </div>
+        </Fragment>
+      ))}
+    </div>
   );
 }
 
@@ -69,18 +96,18 @@ function Drop({ tab, act, head, hint, rows, foot, pick }: { tab: string; act: bo
       <div className="tabs">
         <div className="tab">{tab}</div>
       </div>
-      <button type="button" className="flex min-h-0 flex-1 flex-col items-center justify-center text-left hover:bg-hover" title="押すと、フォルダを選べます" onClick={pick}>
-        <span className="block w-[376px]">
+      <button type="button" className="flex min-h-0 flex-1 flex-col items-center justify-center text-left hover:bg-hover" title={t.start.press} onClick={pick}>
+        <span className="block w-[400px]">
           <span className="block text-[20px] leading-7 font-semibold">{head}</span>
           <span className="mt-1 mb-5 block leading-5 text-sub">{hint}</span>
           <span className="block overflow-hidden rounded-[7px] bg-bar py-1">
-            {rows.map(([icon, deep, name, note, kind, color]) => (
-              <span key={name} className={`flex h-7 items-center gap-2 pr-3 ${kind === "drop" ? "chosen" : ""} ${kind ? "font-medium" : "text-sub"}`} style={{ paddingLeft: 12 + 24 * deep }}>
-                <span className={`inline-flex ${color ?? "text-sub"}`}>
-                  <Icon n={icon} />
+            {rows.map((r) => (
+              <span key={r.name} className={`flex h-7 items-center gap-2 pr-3 ${r.kind === "drop" ? "chosen" : ""} ${r.kind ? "font-medium" : "text-sub"}`} style={{ paddingLeft: 12 + 24 * r.deep }}>
+                <span className={`inline-flex ${r.color ?? "text-sub"}`}>
+                  <Icon n={r.icon} />
                 </span>
-                {name}
-                <span className="ml-auto text-[12px] font-normal text-sub">{note}</span>
+                {r.name}
+                <span className="ml-auto text-[12px] font-normal text-sub">{r.note}</span>
               </span>
             ))}
           </span>

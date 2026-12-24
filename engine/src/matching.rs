@@ -8,7 +8,9 @@ use crate::mp4;
 use crate::picture::{Hit, Strip, compare, halve, lively, seek};
 use crate::sound::{Ear, Feature, Wave, search};
 use crate::tools::Stop;
+use crate::text;
 use crate::trouble::Result;
+use crate::words::Text;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -50,12 +52,12 @@ pub struct Found {
     /// 測った所での、いちばん大きい外れ（コマ）
     pub worst: Option<f64>,
     /// 決められない理由
-    pub note: String,
+    pub note: Text,
 }
 
 impl Found {
     pub fn new(media: Media) -> Found {
-        Found { media, camera: None, lag: 0.0, slope: 0.0, how: How::Sound, status: Status::Undecided, hits: vec![], worst: None, note: String::new() }
+        Found { media, camera: None, lag: 0.0, slope: 0.0, how: How::Sound, status: Status::Undecided, hits: vec![], worst: None, note: Text::default() }
     }
     /// 本番の t 秒に映っているのは、元素材の何秒目か
     pub fn time(&self, t: f64) -> f64 {
@@ -372,7 +374,7 @@ impl<'a> Matcher<'a> {
             (f.camera, f.lag, f.how) = (Some(cam), lag, How::Picture);
         }
         let Some(cam) = f.camera else {
-            f.note = "どのカメラの素材か、決められませんでした。".into();
+            f.note = text!("どのカメラの素材か判別できませんでした。", "The camera couldn't be identified.");
             return Ok(f);
         };
         f.hits = self.measure(m, cam, f.lag)?;
@@ -481,7 +483,7 @@ pub fn settle(group: &mut [&mut Found], fps: f64) {
             continue;
         }
         if h.is_empty() {
-            (f.status, f.note, f.worst) = (Status::Undecided, "絵がぴったり合う所が見つかりませんでした。".into(), None);
+            (f.status, f.note, f.worst) = (Status::Undecided, text!("映像が一致する位置が見つかりませんでした。", "No position with matching picture was found."), None);
             continue;
         }
         let worst = h.iter().map(|v| (v.lag - f.lag - f.slope * v.at).abs()).fold(0.0, f64::max) * fps;
@@ -489,7 +491,7 @@ pub fn settle(group: &mut [&mut Found], fps: f64) {
         let good = h.len() >= 3 && dropped <= (h.len() / 4).max(1) && worst < 1.0 && f.slope.abs() < 6e-4;
         f.worst = Some(worst);
         f.status = if good { Status::Matched } else { Status::Undecided };
-        f.note = if good { String::new() } else { "測った位置がそろわず、決めきれませんでした。".into() };
+        f.note = if good { Text::default() } else { text!("測定した位置がそろわず、確定できませんでした。", "The measured positions didn't agree.") };
     }
 }
 
