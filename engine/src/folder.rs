@@ -79,7 +79,7 @@ mod tests {
         let root = Path::new("/a/本番");
         assert!(from_switcher(Path::new("/a/本番/本番 01.mp4"), root));
         assert!(from_switcher(Path::new("/a/本番/Video ISO Files/本番 CAM 1 01.mp4"), root));
-        assert!(!from_switcher(Path::new("/a/本番/カメラ素材/1カメ/A001.MOV"), root));
+        assert!(!from_switcher(Path::new("/a/本番/カメラ素材/カメラ1/A001.MOV"), root));
         assert!(!from_switcher(Path::new("/a/カメラ素材/A001.MOV"), root));
     }
 }

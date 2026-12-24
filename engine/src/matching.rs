@@ -1,6 +1,6 @@
 //! 元素材1本ずつについて「どのカメラの、本番の何秒目からか」を決める。
 //!
-//! 流れ: 音で当たり → 絵でカメラを見分ける → 絵で1コマ単位 → 何か所も測って時計のズレまで求める。
+//! 流れ: 音で当たり → 絵でカメラを見分ける → 絵で1フレーム単位 → 何か所も測ってクロックのずれまで求める。
 //! 自信が持てないものは「決められない」のまま返す。黙って決めない。
 use crate::show::Show;
 use crate::media::{self, Album, Media, PIC, PIX, SR};
@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// 1か所を見くらべる長さ（コマ）
+/// 1か所を見くらべる長さ（フレーム）
 const LOOK: i64 = 60;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,7 +49,7 @@ pub struct Found {
     pub how: How,
     pub status: Status,
     pub hits: Vec<Hit>,
-    /// 測った所での、いちばん大きい外れ（コマ）
+    /// 測った所での、いちばん大きい外れ（フレーム）
     pub worst: Option<f64>,
     /// 決められない理由
     pub note: Text,
@@ -63,7 +63,7 @@ impl Found {
     pub fn time(&self, t: f64) -> f64 {
         t + self.lag + self.slope * t
     }
-    /// 本番の頭から数えて、元素材が始まるコマ（小数）
+    /// 本番の頭から数えて、元素材が始まるフレーム（小数）
     pub fn begins(&self, fps: f64) -> f64 {
         -self.lag / (1.0 + self.slope) * fps
     }
@@ -98,11 +98,11 @@ pub struct Matcher<'a> {
     stop: Stop,
     pub album: Album,
     program: Option<Feature>,
-    /// 本線の音の波（画面に描く）
+    /// PGMの音声の波（画面に描く）
     pub wave: Wave,
-    /// カメラごとの入力の音。本線の音で当たりが付かないときだけ読む
+    /// カメラごとの入力の音。PGMの音声で当たりが付かないときだけ読む
     inputs: OnceLock<Vec<Feature>>,
-    /// カメラごと・コマごとの動きの量
+    /// カメラごと・フレームごとの動きの量
     motion: BTreeMap<u32, Vec<f32>>,
     /// どのカメラもよく動いている所。見分けるときに使い回す
     marks: Vec<i64>,
@@ -134,7 +134,7 @@ impl<'a> Matcher<'a> {
     pub fn new(show: &'a Show, stop: &Stop, tell: &dyn Fn(f32)) -> Result<Matcher<'a>> {
         let fps = show.fps();
         let mut wave = Wave::default();
-        // 本線が無ければ、カメラの映像に入っている音（ATEMは本線の音を入れている）を使う
+        // PGMが無ければ、カメラの映像に入っている音（ATEMはPGMの音声を入れている）を使う
         let parts: Vec<(Media, i64)> = if show.program.is_empty() { &show.cameras.values().next().unwrap().iso } else { &show.program }.iter().map(|p| (p.media.clone(), p.start)).collect();
         let program = hear(&parts, fps, stop, &mut wave, tell)?;
         let motion: BTreeMap<u32, Vec<f32>> = show
@@ -222,7 +222,7 @@ impl<'a> Matcher<'a> {
         Ok(self.inputs.get().unwrap())
     }
 
-    /// 元素材が、本番のどのコマからどのコマまでを撮っているか
+    /// 元素材が、本番のどのフレームからどのフレームまでを撮っているか
     pub fn covered(&self, m: &Media, lag: f64) -> (i64, i64) {
         let a = ((-lag * self.fps).ceil() as i64 + 1).max(0);
         let b = (((m.seconds - lag) * self.fps) as i64 - 1).min(self.show.total);
@@ -242,7 +242,7 @@ impl<'a> Matcher<'a> {
         out
     }
 
-    /// 本番の k コマ目から1秒ほどを、元素材の「lag ± reach」秒で探す
+    /// 本番の k フレーム目から1秒ほどを、元素材の「lag ± reach」秒で探す
     fn look(&self, m: &Media, cam: u32, k: i64, lag: f64, reach: f64) -> Result<Option<Hit>> {
         let Some((p, i)) = self.show.iso_at(cam, k) else { return Ok(None) };
         if i + LOOK > p.media.frames {
@@ -351,7 +351,7 @@ impl<'a> Matcher<'a> {
             .max_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))))
     }
 
-    /// 決めたカメラのISOと何か所も見くらべて、1コマ単位の位置を集める
+    /// 決めたカメラのISOと何か所も見くらべて、1フレーム単位の位置を集める
     fn measure(&self, m: &Media, cam: u32, lag: f64) -> Result<Vec<Hit>> {
         let (a, b) = self.covered(m, lag);
         let wanted = ((b - a) / 180).clamp(3, 14) as usize;
@@ -382,7 +382,7 @@ impl<'a> Matcher<'a> {
         Ok(f)
     }
 
-    /// 人が決めた位置の近くを測り直して、1コマ以内かを確かめる
+    /// 人が決めた位置の近くを測り直して、1フレーム以内かを確かめる
     pub fn check(&self, m: &Media, cam: u32, lag: f64) -> Result<Vec<Hit>> {
         self.measure(m, cam, lag)
     }
@@ -435,7 +435,7 @@ fn solve(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Vec<f64> {
     (0..n).map(|i| if a[i][i].abs() < 1e-12 { 0.0 } else { b[i] / a[i][i] }).collect()
 }
 
-/// 同じカメラの素材は、時計のズレが共通。外れた測定を捨てながら、直線を当てはめる。
+/// 同じカメラの素材は、クロックのずれが共通。外れた測定を捨てながら、直線を当てはめる。
 pub fn settle(group: &mut [&mut Found], fps: f64) {
     let mut group: Vec<&mut &mut Found> = group.iter_mut().filter(|f| f.how != How::Hand).collect();
     let mut hits: Vec<Vec<Hit>> = group.iter().map(|f| f.hits.clone()).collect();
@@ -446,7 +446,7 @@ pub fn settle(group: &mut [&mut Found], fps: f64) {
             break;
         }
         let span = live.iter().map(|&i| hits[i].iter().map(|h| h.at).fold(f64::MIN, f64::max) - hits[i].iter().map(|h| h.at).fold(f64::MAX, f64::min)).fold(0.0, f64::max);
-        let drift = span >= 8.0; // 短すぎると時計のズレは分からない
+        let drift = span >= 8.0; // 短すぎるとクロックのずれは分からない
         let n = live.len() + usize::from(drift);
         let (mut a, mut b) = (vec![vec![0f64; n]; n], vec![0f64; n]);
         for (r, &i) in live.iter().enumerate() {
@@ -509,7 +509,7 @@ mod tests {
     }
 
     #[test]
-    fn 時計のズレを求めて外れた測定を捨てる() {
+    fn クロックのずれを求めて外れた測定を捨てる() {
         let line = |c: f64, r: std::ops::Range<i32>| r.map(|i| i as f64 * 20.0).map(|t| (t, c - 420e-6 * t)).collect::<Vec<_>>();
         let (mut a, mut b) = (found(line(3.0, 0..12)), found(line(-55.0, 15..24)));
         a.hits[4].lag += 0.2; // 1か所だけ間違えた

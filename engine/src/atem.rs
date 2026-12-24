@@ -1,6 +1,6 @@
 //! ATEMの収録フォルダを読む係。
 //!
-//! 切り替えの記録（.drp）は1行1件のJSONで、前の行から変わった所だけが書いてある。
+//! スイッチング情報（.drp）は1行1件のJSONで、前の行から変わった所だけが書いてある。
 //! 読み方は iso-assemble（MIT, Copyright (c) 2026 ISO Assemble contributors）を参考にした。
 use crate::media::{Media, probe};
 use crate::show::{Camera, Part, Shot, Show, Source};
@@ -81,7 +81,7 @@ struct Row {
     v: Value,
 }
 
-/// 記録の行を、本番の頭から数えたコマを付けて並べる。
+/// 記録の行を、本番の頭から数えたフレームを付けて並べる。
 fn rows(text: &str, notes: &mut Vec<Text>) -> Result<(Vec<Row>, Clock, i64)> {
     let mut lines: Vec<Value> = Vec::new();
     let all: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
@@ -221,7 +221,7 @@ pub fn load(given: &Path) -> Result<Show> {
         let (at, mix) = match mixing.take() {
             Some((a, from)) if from != src && a < r.at => match me["transitionType"].as_str() {
                 None | Some("Mix") => (a, r.at - a),
-                // ワイプやスティンガーは作り直せないので、切り替わる間だけ本線の映像を使う
+                // ワイプやスティンガーは作り直せないので、切り替わる間だけPGMの映像を使う
                 Some(kind) => {
                     marks.push(Mark { at: a, source: Source::Program(kind.to_string()), mix: 0 });
                     (r.at, 0)
@@ -299,7 +299,7 @@ pub fn load(given: &Path) -> Result<Show> {
     if shots.is_empty() || total < 1 {
         return Err(Trouble::Say(text!("この収録には、使える映像がありません。", "There is no usable video in this recording.")));
     }
-    // 映像の無いカメラに切り替えている所は、本線で埋める
+    // 映像の無いカメラに切り替えている所は、PGMで埋める
     for s in &mut shots {
         if let Source::Camera(c) = s.source {
             if !cameras.contains_key(&c) {
@@ -338,7 +338,7 @@ fn sound_beside(root: &Path, video: &Path) -> Option<PathBuf> {
     ["wav", "WAV"].iter().map(|x| root.join("Audio Source Files").join(format!("{stem}.{x}"))).find(|p| p.is_file())
 }
 
-/// 本線の映像。カメラごとの映像と同じ分かれ方をしている。
+/// PGMの映像。カメラごとの映像と同じ分かれ方をしている。
 fn program_files(root: &Path, like: &[Part], clock: &Clock, origin: i64) -> Vec<Part> {
     let mut found: Vec<Media> = std::fs::read_dir(root)
         .into_iter()

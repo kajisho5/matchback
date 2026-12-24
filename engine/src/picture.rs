@@ -1,4 +1,4 @@
-//! 絵で、1コマ単位の位置を決める係。
+//! 絵で、1フレーム単位の位置を決める係。
 //!
 //! ISOの動画と元素材は、同じカメラの同じ絵。だから小さい白黒にして、1秒ほどの動きをまるごと比べれば、
 //! 正しい位置だけがぴったり重なる。色味の違い（モニター用の色など）は、動きの比較なので影響しにくい。
@@ -14,13 +14,13 @@ pub struct Hit {
     pub lag: f64,
     /// 一致度（1で完全に一致）
     pub score: f64,
-    /// 1コマ以上離れた所での、次に良い一致度
+    /// 1フレーム以上離れた所での、次に良い一致度
     pub second: f64,
     /// 動きの量（白黒256段階で）
     pub motion: f64,
 }
 
-/// 比べる相手。`first` は絵の1枚目が何コマ目か、`fps` は1秒のコマ数。
+/// 比べる相手。`first` は絵の1枚目が何フレーム目か、`fps` は1秒のフレーム数。
 pub struct Strip<'a> {
     pub pic: &'a [u8],
     pub first: i64,
@@ -62,7 +62,7 @@ pub fn compare(iso: &[u8], at: f64, show_fps: f64, o: Strip, center: f64, reach:
     let motion = (ei / i0.len() as f64).sqrt();
     let c: Vec<f32> = (0..k).flat_map(|i| (0..m).map(move |j| (i, j))).map(|(i, j)| dot(&i0[i * PIX..][..PIX], &o.pic[j * PIX..][..PIX])).collect();
     let power: Vec<f64> = o.pic.chunks_exact(PIX).map(|p| p.iter().map(|v| (*v as f64) * (*v as f64)).sum()).collect();
-    // 本番のコマの1/4刻みで試す（29.97pや23.98pの位相も分かる）
+    // 本番のフレームの1/4刻みで試す（29.97pや23.98pの位相も分かる）
     let step = 1.0 / (4.0 * show_fps);
     let (lo, hi) = (((center - reach) / step).floor() as i64, ((center + reach) / step).ceil() as i64);
     let mut best = vec![-1f64; (hi - lo + 1) as usize];
@@ -197,11 +197,11 @@ mod tests {
     }
 
     #[test]
-    fn 一コマの位置まで当てる() {
+    fn 一フレームの位置まで当てる() {
         let o = film(400, 0.0);
         let iso = &o[150 * PIX..210 * PIX];
         let h = compare(iso, 2.0, 60.0, Strip { pic: &o[100 * PIX..260 * PIX], first: 100, fps: 60.0 }, 0.6, 0.4).unwrap();
-        // 本番の2.0秒 = 元素材の150コマ目 = 2.5秒
+        // 本番の2.0秒 = 元素材の150フレーム目 = 2.5秒
         assert!((h.lag - 0.5).abs() < 0.5 / 60.0 + 1e-9, "{h:?}");
         assert!(h.score > 0.999 && h.score - h.second > 0.02, "{h:?}");
     }

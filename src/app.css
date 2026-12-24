@@ -1,6 +1,6 @@
 /* 見た目の決まり（docs/DESIGN.md）。値は oncemore 2.x の Modern と同じ。
    黄色は「選んでいる物」と「次にやること1つ」だけ。オレンジは人が決める所。
-   緑は元素材、灰色はスイッチャーの収録。 */
+   緑は元素材、灰色はISO収録。 */
 @import "tailwindcss";
 
 @theme {

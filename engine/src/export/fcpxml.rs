@@ -1,6 +1,6 @@
 //! DaVinci Resolve 用のタイムライン（FCPXML 1.8）を書く係。
 //!
-//! 時刻の書き方は、DaVinci Resolve Studio 21.2.2 で書き出した動画の全コマを調べて決めた（docs/DAVINCI.md）。
+//! 時刻の書き方は、DaVinci Resolve Studio 21.2.2 で書き出した動画の全フレームを調べて決めた（docs/DAVINCI.md）。
 //! - マルチカムの頭は、収録の開始タイムコード
 //! - 角度の中の素材は、0から数えて置く（ここでもタイムコードを足すと二重になり、絵が固まる）
 //! - 素材のタイムコードがDaVinciの読みと違うと、読み込みが丸ごと失敗する
@@ -89,7 +89,7 @@ pub fn write(show: &Show, plan: &Plan, name: &str, multicam: &str) -> String {
         cam = cam.c(lane);
     }
 
-    // 本番の音（収録の本線）。最初のカットにぶら下げる
+    // 本番の音（収録のPGM）。最初のカットにぶら下げる
     let mut sound = vec![];
     for p in plan.angles.get(&plan.program).into_iter().flat_map(|a| &a.pieces) {
         let (id, s0, m) = shelf.asset(&p.path);

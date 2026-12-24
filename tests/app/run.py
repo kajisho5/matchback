@@ -27,8 +27,8 @@ def wrong(name, f):
             s = k / w.F
             i = int((s + f["lag"] + f["slope"] * s) * fps + 1e-6)
             worst = max(worst, abs(i - (t - first) // half))
-    # 時計のずれは、あとで1コマずつ詰めて直す。ここでは直す前の位置を見ている
-    return f"{worst}コマずれている" if worst > 1 else None
+    # クロックのずれは、あとで1フレームずつ詰めて直す。ここでは直す前の位置を見ている
+    return f"{worst}フレームずれている" if worst > 1 else None
 
 
 def menu(to):

@@ -7,11 +7,13 @@
   </picture>
 </p>
 
-<p align="center"><b>Keep the live switching. Swap in the cameras' own recordings.</b><br>
-Drop in an ISO recording and the camera originals; get a multicam timeline, matched to the frame, straight into DaVinci Resolve. Free, for Mac and Windows.</p>
+<p align="center"><b>Keep the live switching. Swap in the camera originals.</b><br>
+Add an ISO recording and the clips from your cameras. Get a multicam timeline, synced to the frame, for DaVinci Resolve or Premiere Pro. Free, for Mac and Windows.</p>
 
 <p align="center">
   <a href="https://github.com/kajisho5/matchback/releases/latest"><b>Download</b></a> ·
+  <a href="#how-to-use-it">How to use it</a> ·
+  <a href="#troubleshooting">Troubleshooting</a> ·
   <a href="README.md">日本語</a>
 </p>
 
@@ -21,22 +23,90 @@ Drop in an ISO recording and the camera originals; get a multicam timeline, matc
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-111113"></a>
 </p>
 
-![A finished show: the left half is the switcher's recording, the right half the camera original, joined into one picture](docs/images/ready.png)
+![All cameras synced: the left half of the monitor is PGM, the right half is the camera original, joined into one picture](docs/images/ready-en.png)
 
-Drop in the folder your switcher recorded and the original files from your cameras. matchback finds which camera each file came from, lines it up to the frame, and builds a multicam timeline with every cut and angle as it was switched live. One click sends it to DaVinci Resolve Studio; FCPXML and Premiere XML can be written too.
+## What it does
 
-Supported switchers so far: ATEM models that record ISO files with a `.drp`, such as the ATEM Mini Extreme ISO G2.
+Even when your switcher records ISO files, the best picture is still inside the cameras. Swapping it in by hand is slow: every camera started recording at a different moment, and none of the cuts line up.
+matchback takes the recording folder and the originals, and builds a multicam timeline with every cut and angle exactly as it was switched, using the originals. One click sends it to DaVinci Resolve Studio.
 
-- **No timecode needed.** Sound finds the rough position, pictures settle it to the frame.
-- **Cameras are recognised by what they show.** File names and folders don't matter.
-- **Silent cameras, broken recordings and split files are fine.** Gaps are filled with the switcher's own recording.
-- **It says so when it isn't sure.** You then pick the camera, nudge the picture until both halves join, and confirm.
-- **Your media is only read.** Nothing is changed, nothing is uploaded.
+Supported switchers: ATEM models that save a `.drp` file with their ISO recordings, such as the ATEM Mini Extreme ISO G2.
 
-The app's interface is in Japanese.
+- **No matching timecode needed.** Audio finds the rough position, and the picture locks it to the frame.
+- **Cameras are identified for you.** Add the clips from every camera at once, with their original names.
+- **Silent clips, interrupted recordings and split files are fine.** Parts with no original keep the ISO recording.
+- **It says so when it isn't sure.** A clip it can't place is marked “Review”, never “synced”.
+- **Your files are only read.** Nothing is changed or uploaded.
 
-**Requirements**: macOS 13 or later (Apple silicon and Intel), or Windows 10/11. Sending to DaVinci Resolve needs the Studio version, with Preferences > System > General > *External scripting using* set to *Local*.
+The app is in English and Japanese, and follows your computer's language.
 
-**Tested with** a made-up show whose correct answer is known (4 cameras, 27 cuts, a drifting clock, a silent camera, 4K 29.97p, an interrupted recording): every frame within one frame, every cut correct, and no wrong frame in a render from DaVinci Resolve Studio 21.2 on Windows. **Not yet tested**: real switcher recordings, sending to Resolve on a Mac, importing into Premiere and the free Resolve.
+## Install
 
-[MIT](LICENSE). The bundled FFmpeg is LGPL 2.1 or later ([notices](THIRD-PARTY-NOTICES.md)). ATEM and DaVinci Resolve are products of Blackmagic Design, Premiere of Adobe; matchback is an independent personal project.
+| | |
+|---|---|
+| Mac (macOS 13 or later, Apple silicon and Intel) | Open `matchback_…_macos.dmg` and drag matchback to Applications |
+| Windows 10 and 11 | Run `matchback_…_x64-setup.exe`. If you see “Windows protected your PC”, choose “More info”, then “Run anyway” |
+
+When a new version is out, a button appears at the top of the window. One click updates the app.
+
+## How to use it
+
+1. **Drop the ISO recording folder.** For ATEM, that is the top folder, the one with the `.drp` file in it.
+2. **Drop the camera originals.** Folders from every camera can go in together.
+3. **Press Send to DaVinci.** The timeline is added to the open project. If DaVinci is not running, it opens and creates a new project.
+
+In the monitor, the ISO recording is on the left and the original on the right. When the picture runs unbroken across the wipe, the clip is in sync.
+
+A clip that can't be synced automatically turns orange and is marked “Review”. Choose its camera on the right, use Offset until the two halves join, and press Set This Position. Get within 0.3 seconds, and matchback finds the exact frame.
+
+The full guide is in the app, under Help.
+
+### Premiere Pro, and the free DaVinci Resolve
+
+Choose File > Export for Premiere… or Export for DaVinci…, then import that file in your editing software. The Premiere file holds two sequences: a multicam sequence, and one with a track for each camera.
+
+### Main shortcuts
+
+| Key | |
+|---|---|
+| Space | Play / stop |
+| ← → (Shift: 1 second) | Back / forward 1 frame |
+| ↑ ↓ | Previous / next cut |
+| Alt+← → (Shift: 1 second) | Move the selected clip 1 frame |
+| W | Wipe compare |
+| Ctrl+S (⌘S on a Mac) | Save the project |
+
+## Troubleshooting
+
+**Sending to DaVinci doesn't work.** In DaVinci, open Preferences > System > General, set “External scripting using” to “Local”, and save.
+
+**You use the free DaVinci Resolve.** It can't be controlled by other apps. Choose Export for DaVinci…, then in DaVinci choose File > Import > Timeline….
+
+**A clip doesn't sync.** Clips with little motion, or clips the ISO recording never shows, are marked “Review”. Line them up by hand as above, or press Don't Use This Clip to keep the ISO recording in that part.
+
+Still stuck? Choose Help > Report a Problem… in the app.
+
+## What has been tested
+
+Tests use a made-up show whose correct answer is known: 4 cameras, 27 cuts, a drifting clock, a clip without audio, 4K at 29.97p and an interrupted recording.
+
+- Over 9,000 frames, nothing is more than one frame off, and every cut matches. This is checked on every change.
+- The same show as XDCAM MXF (1080i), AVCHD MTS (1080i) and 10-bit 4:2:2 HEVC also syncs, and passes the same check.
+- A render from DaVinci Resolve Studio 21.2 on Windows had no wrong frame.
+- A one-hour recording with 261 cuts stays within one frame throughout.
+
+Not tested yet:
+
+- Recordings from a real switcher, with clips from real cameras
+- Sending to DaVinci from a Mac
+- Importing into Premiere Pro and the free DaVinci Resolve
+
+## Development
+
+The core is Rust, the interface is React, and the shell is Tauri 2. The notes in [AGENTS.md](AGENTS.md) and [docs/](docs/) are in Japanese.
+
+## License
+
+[MIT](LICENSE). The bundled FFmpeg is LGPL 2.1 or later ([third-party notices](THIRD-PARTY-NOTICES.md)).
+
+ATEM and DaVinci Resolve are products of Blackmagic Design, and Premiere Pro is a product of Adobe. matchback is an independent personal project with no connection to either company.

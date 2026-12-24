@@ -12,7 +12,7 @@ use std::path::PathBuf;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Part {
     pub media: Media,
-    /// 本番の頭から数えたコマ
+    /// 本番の頭から数えたフレーム
     pub start: i64,
 }
 
@@ -22,11 +22,11 @@ impl Part {
     }
 }
 
-/// 本線に映っているもの
+/// PGMに出ているもの
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Source {
     Camera(u32),
-    /// カメラ以外（文字を重ねた画面、静止画、黒へのフェードなど）。本線の映像をそのまま使う
+    /// カメラ以外（文字を重ねた画面、静止画、黒へのフェードなど）。PGMの映像をそのまま使う
     Program(String),
     /// 録画と録画の間。何も無い
     Nothing,
@@ -37,7 +37,7 @@ pub struct Shot {
     pub start: i64,
     pub end: i64,
     pub source: Source,
-    /// このカットの頭に付く場面転換の長さ（コマ）
+    /// このカットの頭に付く場面転換の長さ（フレーム）
     pub mix: i64,
 }
 
@@ -46,7 +46,7 @@ pub struct Show {
     pub root: PathBuf,
     pub name: String,
     pub clock: Clock,
-    /// 本番の頭のタイムコード（コマ）
+    /// 本番の頭のタイムコード（フレーム）
     pub origin: i64,
     pub total: i64,
     pub cameras: BTreeMap<u32, Camera>,
@@ -60,7 +60,7 @@ pub struct Show {
 pub struct Camera {
     pub name: String,
     pub iso: Vec<Part>,
-    /// そのカメラの入力の音（映像とは別のファイル）。(ファイル, 始まりのコマ)
+    /// そのカメラの入力の音（映像とは別のファイル）。(ファイル, 始まりのフレーム)
     pub wav: Vec<(PathBuf, i64)>,
 }
 

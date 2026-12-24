@@ -46,9 +46,9 @@ impl Doc<'_> {
         self.show.clock.rate
     }
 
-    /// 素材のコマ数を、タイムラインのコマ数に直す。
-    /// クリップの中の数字は、素材の速さに関係なく、すべてタイムラインのコマ数で書く
-    /// （素材のコマ数で書くと、29.97コマの素材をDaVinciが半分の位置で読んだ）。
+    /// 素材のフレーム数を、タイムラインのフレーム数に直す。
+    /// クリップの中の数字は、素材の速さに関係なく、すべてタイムラインのフレーム数で書く
+    /// （素材のフレーム数で書くと、29.97fpsの素材をDaVinciが半分の位置で読んだ）。
     fn scale(&self, m: &Media, n: i64) -> i64 {
         (n as f64 * self.rate().fps() / m.rate.fps()).round() as i64
     }
@@ -109,7 +109,7 @@ impl Doc<'_> {
             .c(el("media").c(video).c(audio))
     }
 
-    /// 本番の音（収録の本線）。ステレオの左右を1本ずつの段にして、つなげておく
+    /// 本番の音（収録のPGM）。ステレオの左右を1本ずつの段にして、つなげておく
     fn sound(&mut self, tag: &str) -> Vec<El> {
         let pieces = self.plan.angles[&self.plan.program].pieces.clone();
         (1..=2)

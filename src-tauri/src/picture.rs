@@ -13,7 +13,7 @@ use std::sync::{Arc, Condvar, Mutex};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Sel {
-    /// 本線。左はスイッチャーの収録、右はできあがり
+    /// PGM。左はISO収録、右はできあがり
     Air,
     /// カメラ1台。左はスイッチャーが録った映像、右は元素材
     Camera { n: u32 },
@@ -21,7 +21,7 @@ pub enum Sel {
     File { id: u32 },
 }
 
-/// 半分に出す絵。どの素材の、何コマ目か
+/// 半分に出す絵。どの素材の、何フレーム目か
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Shot {
     /// 絵を取り寄せるときの名前
@@ -31,7 +31,7 @@ pub struct Shot {
     pub name: String,
     /// 素材の頭からの時刻
     pub time: String,
-    /// スイッチャーの収録から出した絵
+    /// ISO収録から出した絵
     pub live: bool,
 }
 
@@ -49,7 +49,7 @@ fn shot(key: String, m: &Media, frame: i64, live: bool) -> Option<Shot> {
     (0..m.frames).contains(&frame).then(|| Shot { key, frame, name: m.name(), time: clock(m, frame), live })
 }
 
-/// スイッチャーが録った、そのカメラの k コマ目
+/// スイッチャーが録った、そのカメラの k フレーム目
 fn iso(d: &Desk, cam: u32, k: i64) -> Option<Shot> {
     let s = d.show.as_ref()?;
     let c = s.cameras.get(&cam)?;
@@ -67,7 +67,7 @@ fn placed(d: &Desk, id: u32) -> Option<Found> {
     d.file(id)?.place(d.show.as_ref()?.fps())
 }
 
-/// その角度の、できあがりの k コマ目
+/// その角度の、できあがりの k フレーム目
 fn result(d: &Desk, angle: u32, k: i64) -> Option<Shot> {
     let (s, plan) = (d.show.as_ref()?, d.plan.as_ref()?);
     let p = plan.at(angle, k)?;
@@ -81,7 +81,7 @@ fn result(d: &Desk, angle: u32, k: i64) -> Option<Shot> {
     }
 }
 
-/// 見ているものの、本番の k コマ目の左右
+/// 見ているものの、本番の k フレーム目の左右
 pub fn pair(d: &Desk, sel: Sel, k: i64) -> Pair {
     let Some(show) = &d.show else { return Pair::default() };
     match sel {
@@ -89,7 +89,7 @@ pub fn pair(d: &Desk, sel: Sel, k: i64) -> Pair {
             let Some(plan) = &d.plan else { return Pair { left: program(d, k), right: None } };
             let i = plan.cuts.partition_point(|c| c.end <= k);
             let cut = plan.cuts.get(i);
-            // 場面転換の間は2台の絵が混ざる。混ざった収録の本線をそのまま見せる
+            // 場面転換の間は2台の絵が混ざる。混ざった収録のPGMをそのまま見せる
             let mixing = plan.cuts.iter().skip(i.saturating_sub(1)).take(3).any(|c| c.mix > 0 && c.mix_at <= k && k < c.mix_at + c.mix);
             let right = if mixing { program(d, k) } else { cut.and_then(|c| c.angle).and_then(|a| result(d, a, k)) };
             Pair { left: program(d, k), right }
@@ -140,7 +140,7 @@ fn frame(m: &Media, frame: i64, w: u32, h: u32) -> Option<Vec<u8>> {
     read(hw).or_else(|| (!hw.is_empty()).then(|| read(&[])).flatten())
 }
 
-/// 帯に並べる小さい絵。近くの区切りのいいコマで足りるので、速く取り出せる
+/// 帯に並べる小さい絵。近くの区切りのいいフレームで足りるので、速く取り出せる
 fn thumb(m: &Media, frame: i64, h: u32, gray: bool) -> Option<Vec<u8>> {
     let mut c = ffmpeg();
     c.args(["-skip_frame", "nokey", "-noaccurate_seek"]);
@@ -236,7 +236,7 @@ impl Pictures {
         Some(b)
     }
 
-    /// 画面からの「/f/名前/コマ/幅x高さ」「/t/カメラ/コマ/高さ」を受け付ける
+    /// 画面からの「/f/名前/フレーム/幅x高さ」「/t/カメラ/フレーム/高さ」を受け付ける
     pub fn ask(&self, path: &str, reply: Reply) {
         let p: Vec<&str> = path.trim_matches('/').split('/').collect();
         let want = (|| match p.as_slice() {

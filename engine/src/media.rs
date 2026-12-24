@@ -32,18 +32,18 @@ pub struct Media {
     pub seconds: f64,
     pub rate: Rate,
     pub frames: i64,
-    /// コマ数がファイルに書いてあったか（書いていなければ長さから計算した値）
+    /// フレーム数がファイルに書いてあったか（書いていなければ長さから計算した値）
     pub counted: bool,
     pub size: (u32, u32),
     pub tc: Option<String>,
     /// 音の入り方。1つの数字が1本の音声、中身はチャンネル数
     pub audio: Vec<u32>,
     pub codec: String,
-    /// コマの間隔がそろっていない（スマホなど）
+    /// フレームの間隔がそろっていない（スマホなど）
     pub uneven: bool,
     /// インターレースなら、先に映る側
     pub field: Option<Field>,
-    /// ファイルの頭から、映像の最初のコマまでの秒
+    /// ファイルの頭から、映像の最初のフレームまでの秒
     pub lead: f64,
     /// ファイルの頭に書いてある時刻
     pub zero: f64,
@@ -58,12 +58,12 @@ impl Media {
     pub fn name(&self) -> String {
         self.path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
     }
-    /// タイムコードの頭（コマ数）。書いていなければ0。
+    /// タイムコードの頭（フレーム数）。書いていなければ0。
     pub fn start(&self) -> i64 {
         let Some(tc) = &self.tc else { return 0 };
         Clock::new(self.rate, tc.contains(';')).frame(tc).unwrap_or(0)
     }
-    /// 絵を比べるときの細かさ（1秒あたり）。インターレースは、1コマに入った2つの瞬間を別々に見る
+    /// 絵を比べるときの細かさ（1秒あたり）。インターレースは、1フレームに入った2つの瞬間を別々に見る
     pub fn moments(&self) -> f64 {
         self.rate.fps() * if self.field.is_some() { 2.0 } else { 1.0 }
     }
@@ -185,7 +185,7 @@ pub fn listen(m: &Media, stop: &Stop, mut each: impl FnMut(&[f32]) -> Result<()>
     run.finish()
 }
 
-/// 小さい白黒の絵。1コマが PIX バイト。
+/// 小さい白黒の絵。1フレームが PIX バイト。
 pub type Pictures = Arc<Vec<u8>>;
 
 /// 同じ所を何度も読まないための控え。
@@ -199,9 +199,9 @@ pub fn fast(m: &Media) -> &'static [&'static str] {
     if cfg!(any(target_os = "macos", windows)) && m.size.0 > 2000 { &["-hwaccel", "auto"] } else { &[] }
 }
 
-/// 素材を入力に足し、first コマ目から読み始めさせる。返すのは、いちばん先に通すフィルター。
+/// 素材を入力に足し、first フレーム目から読み始めさせる。返すのは、いちばん先に通すフィルター。
 pub fn open_at(c: &mut Command, m: &Media, first: i64) -> String {
-    // 半コマ手前を頼むと、時刻の目盛りが1コマしかない形式（MXF）で、1つ前のコマが混ざることがある
+    // 半フレーム手前を頼むと、時刻の目盛りが1フレームしかない形式（MXF）で、1つ前のフレームが混ざることがある
     let at = m.lead + (first as f64 - 0.3) / m.rate.fps();
     let mut skip = String::new();
     match m.run_up {
@@ -232,13 +232,13 @@ fn small(m: &Media) -> String {
 }
 
 impl Album {
-    /// first コマ目から count コマを、小さい白黒で読む。端で足りなければ読めたぶんだけ返す。
+    /// first フレーム目から count フレームを、小さい白黒で読む。端で足りなければ読めたぶんだけ返す。
     pub fn pictures(&self, m: &Media, first: i64, count: i64, stop: &Stop) -> Result<Pictures> {
         let count = count.min(m.frames - first.max(0));
         self.read(m, first.max(0), count, 0, false, stop)
     }
 
-    /// first 番目の瞬間から count 個を読む。インターレースでなければ、コマと同じ。
+    /// first 番目の瞬間から count 個を読む。インターレースでなければ、フレームと同じ。
     pub fn moments(&self, m: &Media, first: i64, count: i64, stop: &Stop) -> Result<Pictures> {
         if m.field.is_none() {
             return self.pictures(m, first, count, stop);
@@ -248,7 +248,7 @@ impl Album {
         self.read(m, first / 2, count, first % 2, true, stop)
     }
 
-    /// first コマ目から読み、頭の skip 枚を捨てて count 枚を返す。split なら、1コマを2つの瞬間に分ける
+    /// first フレーム目から読み、頭の skip 枚を捨てて count 枚を返す。split なら、1フレームを2つの瞬間に分ける
     fn read(&self, m: &Media, first: i64, count: i64, skip: i64, split: bool, stop: &Stop) -> Result<Pictures> {
         if count <= 0 {
             return Ok(Arc::default());
@@ -282,7 +282,7 @@ impl Album {
         Ok(out)
     }
 
-    /// 全編を、間を飛ばしながら小さい白黒で読む。step コマごとに1枚。
+    /// 全編を、間を飛ばしながら小さい白黒で読む。step フレームごとに1枚。
     pub fn skim(&self, m: &Media, step: i64, stop: &Stop, mut each: impl FnMut(f32)) -> Result<Vec<u8>> {
         let mut c = ffmpeg();
         c.args(fast(m)).arg("-i").arg(&m.path);

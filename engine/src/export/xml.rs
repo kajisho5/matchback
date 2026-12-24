@@ -111,7 +111,7 @@ mod tests {
 
     #[test]
     fn 場所の書き方() {
-        assert_eq!(url(Path::new("/Volumes/SSD A/1カメ/C#1.MP4"), "file://", ":"), "file:///Volumes/SSD%20A/1%E3%82%AB%E3%83%A1/C%231.MP4");
+        assert_eq!(url(Path::new("/Volumes/SSD A/カメラ1/C#1.MP4"), "file://", ":"), "file:///Volumes/SSD%20A/%E3%82%AB%E3%83%A1%E3%83%A91/C%231.MP4");
         assert_eq!(url(Path::new("C:\\素材\\a.mov"), "file://", ":"), "file:///C:/%E7%B4%A0%E6%9D%90/a.mov");
         assert_eq!(url(Path::new("\\\\?\\C:\\a.mov"), "file://localhost", "%3a"), "file://localhost/C%3a/a.mov");
         assert_eq!(url(Path::new("\\\\nas\\共有\\a.mov"), "file://", ":"), "file://nas/%E5%85%B1%E6%9C%89/a.mov");

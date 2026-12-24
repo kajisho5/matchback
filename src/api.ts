@@ -209,6 +209,6 @@ export const api = {
   halt: () => say("halt"),
 };
 
-/** 1コマの絵の場所。素材の番号は本番ごとに振り直すので、世代も付けて取り違えを防ぐ */
+/** 1フレームの絵の場所。素材の番号は本番ごとに振り直すので、世代も付けて取り違えを防ぐ */
 export const frameUrl = (shot: Shot, w: number, h: number) => `${convertFileSrc("", "pic")}f/${shot.key}/${shot.frame}/${w}x${h}`;
 export const thumbUrl = (cam: number, frame: number, h: number, gray: boolean) => `${convertFileSrc("", "pic")}t/${cam}/${frame}/${h}${gray ? "g" : ""}`;

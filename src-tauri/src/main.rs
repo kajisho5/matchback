@@ -118,7 +118,7 @@ fn halt(c: Here) {
 
 // ---- 入れる
 
-/// 落とされた物、選ばれた物を受け取る。スイッチャーの収録か、カメラの元素材かは中身で見分ける。
+/// 落とされた物、選ばれた物を受け取る。ISO収録か、カメラの元素材かは中身で見分ける。
 #[tauri::command]
 fn put(c: Here, paths: Vec<PathBuf>) {
     take_in(&c, paths, false);
@@ -133,7 +133,7 @@ fn answer(c: Here, go: bool) {
     }
 }
 
-/// 中（1つ下まで）に切り替えの記録があるか
+/// 中（1つ下まで）にスイッチング情報があるか
 fn has_record(p: &Path) -> bool {
     let drp = |d: &Path| std::fs::read_dir(d).into_iter().flatten().flatten().any(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("drp")) && !atem::hidden(&e.path()));
     if p.is_file() {
@@ -434,7 +434,7 @@ fn set_camera(c: Here, id: u32, camera: u32) {
     });
 }
 
-/// 元素材を、本番のコマで by だけ後ろへ動かす
+/// 元素材を、本番のフレームで by だけ後ろへ動かす
 #[tauri::command]
 fn nudge(c: Here, id: u32, by: i64) {
     c.app.change(|d| {
@@ -446,7 +446,7 @@ fn nudge(c: Here, id: u32, by: i64) {
     });
 }
 
-/// 元素材の頭を、本番の at コマ目に置く
+/// 元素材の頭を、本番の at フレーム目に置く
 #[tauri::command]
 fn start_at(c: Here, id: u32, at: i64) {
     c.app.change(|d| {

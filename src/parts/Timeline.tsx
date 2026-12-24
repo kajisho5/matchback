@@ -21,7 +21,7 @@ export type Zoom = { by: (d: -1 | 0 | 1) => void };
 /** 小さい絵の控え。同じ本番の間だけ使い回す */
 class Thumbs {
   private readonly got = new Map<string, HTMLImageElement | null>();
-  /** カメラごとの、出せる絵の一覧（コマの順） */
+  /** カメラごとの、出せる絵の一覧（フレームの順） */
   private readonly have = new Map<string, [number, HTMLImageElement][]>();
   constructor(private readonly ring: () => void) {}
 
@@ -50,7 +50,7 @@ class Thumbs {
   }
 }
 
-/** 並んだ絵の中で、そのコマより後ろの最初の場所 */
+/** 並んだ絵の中で、そのフレームより後ろの最初の場所 */
 function after(l: [number, unknown][], frame: number): number {
   let [a, b] = [0, l.length];
   while (a < b) {
@@ -100,8 +100,8 @@ export function Timeline({ view, lanes, wave, sel, choose, k, seek, playing, act
   const cams = show.cameras.map((c) => c.n);
   const rowH = Math.max(28, Math.min(44, Math.floor((h - RULER - AIR) / Math.max(1, cams.length))));
   const tall = RULER + AIR + rowH * cams.length;
-  const max = Math.max(1, (show.total * 20) / Math.max(1, w)); // 1コマが20ドットになるまで広げられる
-  const px = (w * zoom) / show.total; // 1コマの幅
+  const max = Math.max(1, (show.total * 20) / Math.max(1, w)); // 1フレームが20ドットになるまで広げられる
+  const px = (w * zoom) / show.total; // 1フレームの幅
   const wide = show.total * px;
   const x0 = Math.max(0, Math.min(left, wide - w));
   const X = useCallback((f: number) => f * px - x0, [px, x0]);
@@ -188,7 +188,7 @@ export function Timeline({ view, lanes, wave, sel, choose, k, seek, playing, act
       g.restore();
     };
 
-    // 本線。上の線が、元素材に替わった所（緑）と、収録のままの所（灰）を示す
+    // PGM。上の線が、元素材に替わった所（緑）と、収録のままの所（灰）を示す
     const yy = RULER;
     clip(0, yy + 7, w, 36, 0, () => {
       g.fillStyle = "#000";
@@ -220,7 +220,7 @@ export function Timeline({ view, lanes, wave, sel, choose, k, seek, playing, act
       for (const c of show.cuts) if (c > 0) g.fillRect(Math.round(X(c)), yy + 7, 1, 36);
     }
 
-    // カメラごとの段。本線に映っている区間だけ明るくする
+    // カメラごとの段。PGMに出ている区間だけ明るくする
     cams.forEach((cam, n) => {
       const y = RULER + AIR + n * rowH;
       const hh = rowH - 9;
@@ -412,7 +412,7 @@ function Slide({ wide, w, x, move }: { wide: number; w: number; x: number; move:
   );
 }
 
-/** タイムコードの、その秒のいちばん頭のコマ */
+/** タイムコードの、その秒のいちばん頭のフレーム */
 function wholeSecond(clock: Clock, s: number): number {
   const two = (x: number) => String(x).padStart(2, "0");
   const sec = ((s % 86400) + 86400) % 86400;
@@ -422,7 +422,7 @@ function wholeSecond(clock: Clock, s: number): number {
   return (clock.frame(`${two(h)}:${two(m)}:${two(r)}:${two(f)}`) ?? 0) + (s >= 86400 ? clock.day : 0);
 }
 
-/** そのカメラが本線に映っている区間 */
+/** そのカメラがPGMに出ている区間 */
 export function shown(show: Pick<Show, "cuts" | "shots" | "total">, cam: number): [number, number][] {
   return show.cuts.flatMap((a, i) => (show.shots[i] === cam ? [[a, show.cuts[i + 1] ?? show.total] as [number, number]] : []));
 }

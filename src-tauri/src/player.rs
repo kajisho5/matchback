@@ -1,4 +1,4 @@
-//! モニターの再生。左右の絵と本線の音を、順番に取り出して画面へ流す。
+//! モニターの再生。左右の絵とPGMの音声を、順番に取り出して画面へ流す。
 //!
 //! 画面は音の時計に合わせて絵を選ぶ。ここは「いまの所より少し先まで」を切らさないようにするだけ。
 use crate::desk::Shared;
@@ -14,13 +14,13 @@ use tauri::ipc::{Channel, Response};
 
 /// 音の細かさ
 const SR: usize = 48000;
-/// 何コマ先まで送っておくか
+/// 何フレーム先まで送っておくか
 const AHEAD: i64 = 90;
 
 #[derive(Clone)]
 pub struct Player {
     stop: Stop,
-    /// 画面がいま出しているコマ
+    /// 画面がいま出しているフレーム
     at: Arc<AtomicI64>,
 }
 
@@ -61,7 +61,7 @@ pub fn play(app: &Arc<Shared>, sel: Sel, from: i64, size: (u32, u32), out: Chann
 /// 同じ素材が、同じ速さで続いている間だけ動かす取り出し口
 struct Reel {
     key: String,
-    /// 次に出てくるコマ
+    /// 次に出てくるフレーム
     next: i64,
     now: Vec<u8>,
     pipe: BufReader<ChildStdout>,
@@ -79,7 +79,7 @@ impl Reel {
         Some(Reel { key: key.into(), next: first, now: vec![], pipe, _run: run })
     }
 
-    /// frame コマ目まで進める。素材が終わっていれば、最後の絵のまま
+    /// frame フレーム目まで進める。素材が終わっていれば、最後の絵のまま
     fn seek(&mut self, frame: i64) -> bool {
         while self.next <= frame {
             match self.one() {
@@ -141,7 +141,7 @@ fn side_of(app: &Arc<Shared>, me: &Player, sel: Sel, side: u8, from: i64, size: 
             (now, media, soon)
         };
         if let Some((m, s)) = soon.filter(|(_, s)| spare.as_ref().is_none_or(|x| x.0 != s.key)) {
-            // 替わり目のコマは、まだ分からない。60コマぶん手前から読んでおけば必ず通る
+            // 替わり目のフレームは、まだ分からない。60フレームぶん手前から読んでおけば必ず通る
             let first = (s.frame - 62).max(0);
             spare = Some((s.key.clone(), first, Reel::open(&m, &s.key, first, size)));
         }
@@ -178,7 +178,7 @@ fn flush(bag: &mut Vec<u8>, out: &Channel<Response>) -> bool {
     bag.is_empty() || out.send(Response::new(std::mem::take(bag))).is_ok()
 }
 
-/// 本線の音。番号は、再生を始めた所からの標本の数を CHUNK で割ったもの
+/// PGMの音声。番号は、再生を始めた所からの標本の数を CHUNK で割ったもの
 fn sound(app: &Arc<Shared>, me: &Player, from: i64, out: &Channel<Response>) {
     const CHUNK: usize = SR / 5;
     let Some(show) = app.look().show.clone() else { return };

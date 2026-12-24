@@ -1,8 +1,8 @@
 //! タイムラインの設計図を作る係。編集ソフトごとの書き方は、ここでは一切考えない。
 //!
-//! カメラごとに「本番のどこからどこまで、どのファイルの何コマ目から」を並べる。
+//! カメラごとに「本番のどこからどこまで、どのファイルの何フレーム目から」を並べる。
 //! - 録画が途切れている所は、スイッチャーが録ったカメラの映像（ISO）で埋める（黒い穴を作らない）。
-//! - 時計のズレは、そのカメラが映っていない瞬間に1コマだけ詰めて（または戻して）吸収する。
+//! - クロックのずれは、そのカメラが映っていない瞬間に1フレームだけ詰めて（または戻して）吸収する。
 use crate::show::{Show, Source};
 use crate::matching::{Found, Status};
 use crate::media::Media;
@@ -17,17 +17,17 @@ pub enum Kind {
     Original,
     /// スイッチャーが録ったカメラの映像
     Iso,
-    /// 収録の本線
+    /// 収録のPGM
     Program,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Piece {
-    /// 本番のコマ
+    /// 本番のフレーム
     pub start: i64,
     pub end: i64,
     pub path: PathBuf,
-    /// そのファイルの何コマ目から
+    /// そのファイルの何フレーム目から
     pub src: i64,
     pub kind: Kind,
 }
@@ -38,7 +38,7 @@ pub struct Cut {
     pub end: i64,
     /// 使う角度。None は録画と録画の間（何も無い）
     pub angle: Option<u32>,
-    /// 頭に付く場面転換の長さと、始まるコマ
+    /// 頭に付く場面転換の長さと、始まるフレーム
     pub mix: i64,
     pub mix_at: i64,
 }
@@ -49,25 +49,25 @@ pub struct Angle {
     pub pieces: Vec<Piece>,
 }
 
-/// 時計のズレを1コマ詰めた所
+/// クロックのずれを1フレーム詰めた所
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Slip {
     pub camera: u32,
     pub at: i64,
-    /// 本線に映っている最中だったか
+    /// PGMに出ている最中だったか
     pub seen: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Plan {
     pub angles: BTreeMap<u32, Angle>,
-    /// 本線の角度の番号
+    /// PGMの角度の番号
     pub program: u32,
     pub cuts: Vec<Cut>,
     pub slips: Vec<Slip>,
     /// 元素材が無くてISOで埋めた所 (カメラ, 始まり, 終わり)
     pub holes: Vec<(u32, i64, i64)>,
-    /// 録画が重なっていて使わなかったぶん (ファイル, コマ数)
+    /// 録画が重なっていて使わなかったぶん (ファイル, フレーム数)
     pub overlaps: Vec<(PathBuf, i64)>,
     /// 使うファイルの素性
     pub media: BTreeMap<PathBuf, Media>,
@@ -76,13 +76,13 @@ pub struct Plan {
 /// 1本の元素材を、ズレを吸収しながら区切る。
 fn pieces_of(s: &Found, show: &Show, on: &[(i64, i64)]) -> (Vec<Piece>, Vec<Slip>) {
     let (big, fo) = (show.fps(), s.media.rate.fps());
-    // 本番の k コマ目に見えるべき、元素材の位置（小数）
+    // 本番の k フレーム目に見えるべき、元素材の位置（小数）
     let pos = |k: i64| s.time(k as f64 / big) * fo + 1e-6;
     let part = |x: f64| x - x.floor();
-    // 本番の1コマが、元素材の何コマぶんか
+    // 本番の1フレームが、元素材の何フレームぶんか
     let u = (fo / big).min(1.0);
     let mut k = ((-s.lag * big).ceil() as i64 - 2).max(0);
-    // 元素材のコマの切れ目に合わせて始める
+    // 元素材のフレームの切れ目に合わせて始める
     while pos(k) < 0.0 || part(pos(k)) >= u + 1e-9 {
         k += 1;
     }
@@ -90,13 +90,13 @@ fn pieces_of(s: &Found, show: &Show, on: &[(i64, i64)]) -> (Vec<Piece>, Vec<Slip
     while end > k && pos(end - 1) >= s.media.frames as f64 {
         end -= 1;
     }
-    let drift = s.slope * fo / big; // 1コマ進むごとにずれる量
+    let drift = s.slope * fo / big; // 1フレーム進むごとにずれる量
     let busy = |q: i64| on.iter().any(|&(a, b)| a <= q && q < b);
     let (mut out, mut slips) = (vec![], vec![]);
     let piece = |a: i64, b: i64| Piece { start: a, end: b, path: s.media.path.clone(), src: pos(a).floor() as i64, kind: Kind::Original };
     let ratio = big / fo;
     if fo < big * 0.99 && (ratio - ratio.round()).abs() > 0.01 {
-        // 24や25コマの素材は、コマの切れ目がいちばんそろう所から始める
+        // 24fpsや25fpsの素材は、フレームの切れ目がいちばんそろう所から始める
         let near = (k..end.min(k + 90)).min_by(|&a, &b| part(pos(a) + 1e-4).total_cmp(&part(pos(b) + 1e-4)));
         if let Some(near) = near.filter(|n| *n > k) {
             out.push(piece(k, near));
@@ -108,7 +108,7 @@ fn pieces_of(s: &Found, show: &Show, on: &[(i64, i64)]) -> (Vec<Piece>, Vec<Slip
         let room = if drift > 0.0 { u - e0 } else { e0 };
         let mut next = if drift.abs() < 1e-9 { end } else { k + ((room / drift.abs()) as i64 + 1).max(1) };
         if next < end && busy(next) {
-            // 映っている最中なら、映っていない所まで動かす（増えるズレは0.6コマまで）
+            // 映っている最中なら、映っていない所まで動かす（増えるズレは0.6フレームまで）
             let give = (0.6 * u / drift.abs()) as i64;
             let near = on.iter().flat_map(|&(a, b)| [a - 1, b]).filter(|&q| (q - next).abs() <= give && k < q && q < end && !busy(q)).min_by_key(|q| ((q - next).abs(), *q));
             next = near.unwrap_or(next);
@@ -202,13 +202,13 @@ pub fn build(show: &Show, found: &[&Found]) -> Plan {
 }
 
 impl Plan {
-    /// 本番の k コマ目に、その角度で映るもの
+    /// 本番の k フレーム目に、その角度で映るもの
     pub fn at(&self, angle: u32, k: i64) -> Option<&Piece> {
         let p = &self.angles.get(&angle)?.pieces;
         let i = p.partition_point(|q| q.end <= k);
         p.get(i).filter(|q| q.start <= k)
     }
-    /// その断片の、本番の k コマ目に映る素材のコマ
+    /// その断片の、本番の k フレーム目に映る素材のフレーム
     pub fn frame(&self, p: &Piece, k: i64, fps: f64) -> i64 {
         let fo = self.media.get(&p.path).map_or(fps, |m| m.rate.fps());
         p.src + ((k - p.start) as f64 * fo / fps + 1e-6).floor() as i64
@@ -220,7 +220,7 @@ impl Plan {
         seen.dedup();
         seen.into_iter().filter_map(|p| self.media.get(p)).collect()
     }
-    /// 本線の1コマごとに、元素材に替わったか。(始まり, 終わり, 種類) の並びで返す
+    /// PGMの1フレームごとに、元素材に替わったか。(始まり, 終わり, 種類) の並びで返す
     pub fn air(&self) -> Vec<(i64, i64, Kind)> {
         let mut out: Vec<(i64, i64, Kind)> = vec![];
         for c in &self.cuts {

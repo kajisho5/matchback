@@ -1,4 +1,4 @@
-# 使わせてもらっている物
+# 同梱ソフトウェアのライセンス / Third-party notices
 
 matchback 本体は MIT ライセンスです（[LICENSE](LICENSE)）。次の物を使っています。
 
@@ -13,7 +13,7 @@ matchback 本体は MIT ライセンスです（[LICENSE](LICENSE)）。次の�
 
 ## iso-assemble
 
-ATEM の切り替えの記録（`.drp`）の読み方は、iso-assemble を参考にしました。
+ATEM のスイッチング情報（`.drp`）の読み方は、iso-assemble を参考にしました。
 
 > MIT License
 >

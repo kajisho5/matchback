@@ -19,7 +19,7 @@ pub struct View {
     pub lanes: u64,
     pub job: Option<Job>,
     pub paused: bool,
-    /// 収録の本線の音を聞き終えた
+    /// PGM収録の音声を聞き終えた
     pub ready: bool,
     pub davinci: Option<Now>,
     pub sending: Option<Step>,
@@ -48,13 +48,13 @@ pub struct ShowView {
     pub num: i64,
     pub den: i64,
     pub drop: bool,
-    /// 頭のタイムコード（コマ）
+    /// 頭のタイムコード（フレーム）
     pub origin: i64,
     pub total: i64,
     pub width: u32,
     pub height: u32,
     pub cameras: Vec<CameraView>,
-    /// カットの始まりと、そこで本線に映るカメラ（カメラ以外なら None）
+    /// カットの始まりと、そこでPGMに出るカメラ（カメラ以外なら None）
     pub cuts: Vec<i64>,
     pub shots: Vec<Option<u32>>,
     /// PGMの音声があるか
@@ -78,17 +78,17 @@ pub struct FileView {
     pub note: Text,
     pub used: bool,
     pub info: Option<Info>,
-    /// 本番のどのコマから、どのコマまでか
+    /// 本番のどのフレームから、どのフレームまでか
     pub span: Option<(i64, i64)>,
     pub shift: i64,
-    /// 絵で確かめた所の数と、いちばん大きい外れ（コマ）
+    /// 映像で確かめた所の数と、いちばん大きい外れ（フレーム）
     pub points: usize,
     pub worst: Option<f64>,
     /// カメラの時計が、1時間で何秒ずれるか。＋は進む
     pub drift: Option<f64>,
-    /// 1コマ詰めて合わせ直した所。(映っていない間, 映っている間)
+    /// 1フレーム詰めて合わせ直した所。(映っていない間, 映っている間)
     pub slips: (usize, usize),
-    /// 前の素材と重なっていて使わなかったコマ数
+    /// 前の素材と重なっていて使わなかったフレーム数
     pub overlap: i64,
 }
 

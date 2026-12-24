@@ -1,15 +1,15 @@
-//! MP4・MOVの目次だけを読む。映像の中身を読まずに、コマごとの大きさ（＝動きの量の目安）が分かる。
+//! MP4・MOVの目次だけを読む。映像の中身を読まずに、フレームごとの大きさ（＝動きの量の目安）が分かる。
 //! 数百GBの収録でも一瞬で終わる。目次の形が違うファイルでは None を返し、呼ぶ側がほかの方法に切り替える。
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 pub struct Index {
-    /// 圧縮後の大きさ（コマ順）
+    /// 圧縮後の大きさ（フレーム順）
     pub sizes: Vec<u32>,
-    /// ほかのコマに頼らず表示できるコマか
+    /// ほかのフレームに頼らず表示できるフレームか
     pub key: Vec<bool>,
-    /// コマの間隔がすべて同じか
+    /// フレームの間隔がすべて同じか
     pub even: bool,
 }
 
@@ -84,7 +84,7 @@ fn moov(path: &Path) -> Option<Vec<u8>> {
 
 pub fn index(path: &Path) -> Option<Index> {
     let moov = moov(path)?;
-    // 映像の入っている段（表紙の絵など、1コマだけのものは除く）
+    // 映像の入っている段（表紙の絵など、1フレームだけのものは除く）
     let mut best: Option<Index> = None;
     for (_, trak) in Parts(&moov).filter(|(k, _)| k == b"trak") {
         let mdia = find(trak, &[b"mdia"])?;
@@ -104,7 +104,7 @@ pub fn index(path: &Path) -> Option<Index> {
         }
         let stts: Vec<u32> = u32s(find(stbl, &[b"stts"])?.get(8..)?).collect();
         let total: u64 = stts.chunks_exact(2).map(|c| c[0] as u64).sum();
-        // 最後の1コマだけ長さが違うのはよくあるので、ばらつきとは数えない
+        // 最後の1フレームだけ長さが違うのはよくあるので、ばらつきとは数えない
         let main = stts.chunks_exact(2).map(|c| c[0] as u64).max().unwrap_or(0);
         let even = total > 0 && total - main <= 1;
         if best.as_ref().is_none_or(|b| b.sizes.len() < sizes.len()) {
@@ -126,7 +126,7 @@ fn sample_sizes(stbl: &[u8]) -> Option<Vec<u32>> {
 }
 
 impl Index {
-    /// コマごとの「動きの量」。単独で表示できるコマは絵の全部を持っていて大きいので、前後から埋める。
+    /// フレームごとの「動きの量」。単独で表示できるフレームは絵の全部を持っていて大きいので、前後から埋める。
     pub fn motion(&self) -> Vec<f32> {
         let mut v: Vec<f32> = self.sizes.iter().map(|&s| s as f32).collect();
         if self.key.iter().all(|&k| k) {

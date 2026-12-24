@@ -2,7 +2,7 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-/// 1秒あたりのコマ数。59.94は 60000/1001 のように分数で持つ。
+/// 1秒あたりのフレーム数。59.94は 60000/1001 のように分数で持つ。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Rate {
     pub num: i64,
@@ -30,7 +30,7 @@ impl Rate {
         self.num as f64 / self.den as f64
     }
 
-    /// タイムコードの1秒に入るコマの番号の数（59.94なら60）
+    /// タイムコードの1秒に入るフレームの番号の数（59.94なら60）
     pub fn base(self) -> i64 {
         (self.num + self.den / 2) / self.den
     }
@@ -57,7 +57,7 @@ impl Rate {
     }
 }
 
-/// タイムコードとコマ数を行き来する時計。
+/// タイムコードとフレーム数を行き来する時計。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Clock {
     pub rate: Rate,
@@ -122,7 +122,7 @@ impl Sec {
         Sec { num: sign * num / g, den: sign * den / g }
     }
 
-    /// n コマぶんの長さ
+    /// n フレームぶんの長さ
     pub fn frames(n: i64, rate: Rate) -> Sec {
         Sec::new(n as i128 * rate.den as i128, rate.num as i128)
     }
@@ -160,7 +160,7 @@ mod tests {
     }
 
     #[test]
-    fn どのコマも往復で同じになる() {
+    fn どのフレームも往復で同じになる() {
         for (r, d) in [(P60, true), (P60, false), (Rate { num: 25, den: 1 }, false), (Rate { num: 30000, den: 1001 }, true)] {
             let c = Clock::new(r, d);
             for n in (0..c.day()).step_by(1009) {

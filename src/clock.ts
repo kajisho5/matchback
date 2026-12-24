@@ -1,4 +1,4 @@
-// タイムコードとコマ数を行き来する時計。engine/src/timecode.rs と同じ計算。
+// タイムコードとフレーム数を行き来する時計。engine/src/timecode.rs と同じ計算。
 export type Rate = { num: number; den: number };
 
 export const fpsOf = (r: Rate) => r.num / r.den;
@@ -37,7 +37,7 @@ export class Clock {
     return `${two(Math.floor(s / 3600) % 24)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}${this.drop ? ";" : ":"}${two(n % this.base)}`;
   }
 
-  /** 書かれた時刻をコマ数にする。「140401;43」のような区切りの無い書き方も読む */
+  /** 書かれた時刻をフレーム数にする。「140401;43」のような区切りの無い書き方も読む */
   frame(text: string): number | null {
     const raw = text.trim().normalize("NFKC");
     const parts = /^\d{7,8}$/.test(raw) ? raw.padStart(8, "0").match(/../g)! : raw.split(/[:;.,\s]+/);
@@ -49,7 +49,7 @@ export class Clock {
   }
 }
 
-/** 打ち込まれた時刻が、本番の頭（origin）から何コマ目か。日付をまたぐ収録では、近いほうの日と読む */
+/** 打ち込まれた時刻が、本番の頭（origin）から何フレーム目か。日付をまたぐ収録では、近いほうの日と読む */
 export function typed(clock: Clock, origin: number, text: string): number | null {
   const n = clock.frame(text);
   const half = clock.day / 2;

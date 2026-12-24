@@ -76,7 +76,7 @@ export class Playback {
         map.set(it.n, null);
         continue;
       }
-      // 長さ0は「前のコマと同じ絵」
+      // 長さ0は「前のフレームと同じ絵」
       const p = it.size === 0 ? this.last[it.side] : createImageBitmap(new Blob([it.body.slice()], { type: "image/jpeg" })).catch(() => null);
       this.last[it.side] = p;
       void p?.then((b) => {
@@ -110,7 +110,7 @@ export class Playback {
     else s.start(this.ctx.currentTime, this.ctx.currentTime - at);
   }
 
-  /** k コマ目から先に、すぐ出せる絵が何枚あるか */
+  /** k フレーム目から先に、すぐ出せる絵が何枚あるか */
   private stock(k: number) {
     let n = 0;
     while (n < READY && k + n < this.total && this.sides.every((m) => m.has(k + n))) n++;

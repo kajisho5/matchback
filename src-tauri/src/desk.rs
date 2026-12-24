@@ -46,10 +46,10 @@ pub struct File {
     pub media: Option<Media>,
     pub state: State,
     pub found: Option<Found>,
-    /// 人がずらしたコマ。後ろへが＋
+    /// 人がずらしたフレーム。後ろへが＋
     pub shift: i64,
     pub used: bool,
-    /// カメラや位置を人が決めたので、絵で確かめ直す
+    /// カメラや位置を人が決めたので、映像で確かめ直す
     pub check: bool,
 }
 
@@ -76,7 +76,7 @@ impl File {
 pub enum Fill {
     /// 元素材
     Original,
-    /// スイッチャーの収録のまま
+    /// ISO収録のまま
     Live,
     /// 位置が決まっていない元素材
     Undecided,
@@ -96,12 +96,12 @@ pub struct Lanes {
     pub rev: u64,
     /// カメラごとの段
     pub cameras: BTreeMap<u32, Vec<Bar>>,
-    /// 本線
+    /// PGM
     pub air: Vec<Bar>,
 }
 
 pub enum Task {
-    /// 収録の本線の音を聞いて、合わせる準備をする
+    /// PGM収録の音声を聞いて、合わせる準備をする
     Prepare,
     Place(u32),
     Check(u32),
@@ -146,7 +146,7 @@ pub struct Desk {
     pub generation: u64,
     pub rev: u64,
     pub opening: bool,
-    /// スイッチャーの収録より先に入れられた元素材。収録が入ったら足す
+    /// ISO収録より先に入れられた元素材。収録が入ったら足す
     pub held: Vec<PathBuf>,
     /// 別の物を開こうとしたが、いまの作業をどうするかを、先に聞く物
     pub ask: Option<Vec<PathBuf>>,
@@ -342,7 +342,7 @@ fn lanes(show: &Show, plan: &Plan, files: &[File], live: &[(u32, Found)], rev: u
     out
 }
 
-/// 元素材が、本番のどのコマからどのコマまでに当たるか
+/// 元素材が、本番のどのフレームからどのフレームまでに当たるか
 pub fn span(f: &Found, show: &Show) -> (i64, i64) {
     let a = f.begins(show.fps());
     let n = f.media.seconds / (1.0 + f.slope) * show.fps();
