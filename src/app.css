@@ -1,0 +1,323 @@
+/* 見た目の決まり（docs/DESIGN.md）。値は oncemore 2.x の Modern と同じ。
+   黄色は「選んでいる物」と「次にやること1つ」だけ。オレンジは人が決める所。
+   緑は元素材、灰色はISO収録。 */
+@import "tailwindcss";
+
+@theme {
+  --color-*: initial;
+  --color-ground: #080809;
+  --color-panel: #131315;
+  --color-bar: #0f0f10;
+  --color-wash: #2b260d;
+  --color-ctl: #222225;
+  --color-ctl-hi: #2e2e33;
+  --color-ctl-lo: #0f0f10;
+  --color-hover: #1d1d20;
+  --color-field: #0c0c0d;
+  --color-field-line: #6c6c75;
+  --color-line: #242428;
+  --color-strong: #45454a;
+  --color-active: #6e6e77;
+  --color-text: #ededf0;
+  --color-sub: #a6a6ad;
+  --color-yellow: #ffd400;
+  --color-ink: #111111;
+  --color-ok: #46d194;
+  --color-warn: #ffab5e;
+  --color-head: #ff615a;
+  --color-original: #4cc38a;
+  --color-original-dim: #1f4f3b;
+  --color-live: #8d8d96;
+  --color-live-dim: #36363b;
+  --color-undecided-dim: #6b4a2a;
+  --color-wave: #4fb6d8;
+  --color-surround: #0d0d0d;
+  --color-white: #ffffff;
+  --color-black: #000000;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "Hiragino Sans", "Yu Gothic UI", "Noto Sans CJK JP", "Noto Sans JP", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+    overflow: hidden;
+  }
+  body {
+    font: 13px/1.35 var(--font-sans);
+    font-variant-numeric: tabular-nums;
+    background: var(--color-ground);
+    color: var(--color-text);
+    -webkit-user-select: none;
+    user-select: none;
+    cursor: default;
+  }
+  button {
+    font: inherit;
+    color: inherit;
+    cursor: default;
+  }
+  input {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+  :focus {
+    outline: none;
+  }
+  /* キーボードで選んでいる所は白い輪。黄色（選んだ物）と取り違えないように */
+  [data-keys] :focus-visible {
+    outline: 2px solid var(--color-white);
+    outline-offset: 1px;
+  }
+}
+
+@layer components {
+  .btn {
+    display: inline-flex;
+    height: 24px;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 0 10px;
+    border: 1px solid var(--color-line);
+    border-radius: 7px;
+    background: var(--color-ctl);
+    font-size: 12px;
+    line-height: 16px;
+    white-space: nowrap;
+  }
+  .btn:hover {
+    background: var(--color-ctl-hi);
+  }
+  .btn:active {
+    background: var(--color-ctl-lo);
+  }
+  .btn.big {
+    height: 28px;
+    padding: 0 12px;
+    font-size: 13px;
+  }
+  .btn.go {
+    border-color: transparent;
+    background: var(--color-yellow);
+    color: var(--color-ink);
+    font-weight: 600;
+  }
+  .btn.go:hover {
+    background: #ffe04d;
+  }
+  .btn.go:active {
+    background: #e0ba00;
+  }
+  .btn:disabled {
+    background: var(--color-ctl);
+    color: var(--color-sub);
+    opacity: 0.6;
+  }
+  /* 絵だけのボタン */
+  .ic {
+    display: inline-flex;
+    width: 24px;
+    height: 24px;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    border-radius: 5px;
+  }
+  .ic:hover {
+    background: var(--color-ctl);
+  }
+  .ic.on {
+    background: var(--color-wash);
+    color: var(--color-yellow);
+  }
+  .ic:disabled {
+    opacity: 0.4;
+    background: none;
+  }
+  .ic.txt {
+    width: auto;
+    padding: 0 6px;
+    font-size: 12px;
+  }
+  /* 押せる言葉。ふだんは文字だけで、指すと地が付く */
+  .tap {
+    border-radius: 5px;
+    text-align: left;
+  }
+  .tap:hover {
+    background: var(--color-ctl);
+  }
+  .tap:active {
+    background: var(--color-ctl-lo);
+  }
+  .frame {
+    display: flex;
+    min-width: 0;
+    min-height: 0;
+    flex-direction: column;
+    overflow: hidden;
+    border: 1px solid var(--color-line);
+    border-radius: 10px;
+    background: var(--color-panel);
+  }
+  .frame.act {
+    border-color: var(--color-active);
+  }
+  .tabs {
+    display: flex;
+    height: 32px;
+    flex: none;
+    justify-content: space-between;
+    border-bottom: 1px solid var(--color-line);
+    background: var(--color-bar);
+  }
+  .tab {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    padding: 0 12px;
+    box-shadow: inset 0 -2px 0 var(--color-strong);
+  }
+  .act > .tabs > .tab {
+    box-shadow: inset 0 -2px 0 var(--color-yellow);
+  }
+  .row {
+    display: grid;
+    height: 24px;
+    grid-template-columns: 20px minmax(0, 1fr) 56px 72px 20px;
+    align-items: center;
+    column-gap: 4px;
+    padding: 0 8px;
+    text-align: left;
+    width: 100%;
+  }
+  .row > * {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .row.pick:hover {
+    background: var(--color-hover);
+  }
+  .chosen,
+  .row.chosen:hover {
+    background: var(--color-wash);
+    box-shadow: inset 2px 0 0 var(--color-yellow);
+  }
+  /* プロパティの1行 */
+  .prop {
+    display: grid;
+    min-height: 28px;
+    grid-template-columns: 84px minmax(0, 1fr);
+    align-items: center;
+    column-gap: 12px;
+    padding: 0 20px;
+  }
+  .prop > .l {
+    align-self: start;
+    padding-top: 6px;
+    text-align: right;
+    color: var(--color-sub);
+    font-size: 12px;
+    line-height: 16px;
+  }
+  .group {
+    margin: 8px 8px 0;
+    padding: 8px 0 10px;
+    border-radius: 7px;
+    background: var(--color-bar);
+  }
+  .group > .c {
+    padding: 0 12px 4px;
+    font-weight: 600;
+  }
+  .group > .prop {
+    padding: 0 12px;
+  }
+  .hint {
+    color: var(--color-sub);
+    font-size: 12px;
+    line-height: 18px;
+  }
+  .field {
+    height: 24px;
+    width: 100%;
+    padding: 0 8px;
+    border: 1px solid var(--color-field-line);
+    border-radius: 6px;
+    background: var(--color-field);
+    font-size: 12px;
+  }
+  .menu {
+    height: 24px;
+    width: 100%;
+    appearance: none;
+    padding: 0 24px 0 8px;
+    border: 1px solid var(--color-line);
+    border-radius: 6px;
+    background: var(--color-ctl);
+    color: var(--color-text);
+  }
+  .menu:hover {
+    background: var(--color-ctl-hi);
+  }
+  /* 映像の上に重ねる札 */
+  .plate {
+    display: flex;
+    max-width: 46%;
+    gap: 8px;
+    padding: 3px 8px;
+    border-radius: 5px;
+    background: rgb(0 0 0 / 0.62);
+    color: var(--color-white);
+    font-size: 12px;
+    line-height: 18px;
+    white-space: nowrap;
+  }
+  .plate:hover {
+    background: rgb(0 0 0 / 0.86);
+  }
+  .scroll {
+    overflow-y: auto;
+    scrollbar-color: var(--color-strong) transparent;
+    scrollbar-width: thin;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+/* 終わりが分からない待ち */
+.meter-idle {
+  animation: idle 1.4s ease-in-out infinite alternate;
+}
+@keyframes idle {
+  to {
+    transform: translateX(200%);
+  }
+}
+
+/* 設定の印。選んでいる物の黄色とは別にする */
+.tick {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  appearance: none;
+  border: 1px solid var(--color-field-line);
+  border-radius: 3px;
+  background: var(--color-field);
+}
+.tick:checked {
+  border-color: #d9d9de;
+  background: #d9d9de url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23111' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 8.6l3.2 3.2L13 4.8'/%3E%3C/svg%3E") center / 12px no-repeat;
+}

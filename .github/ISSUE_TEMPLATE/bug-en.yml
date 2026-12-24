@@ -1,0 +1,45 @@
+name: Report a problem
+description: Tell us when something doesn't work
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Anyone can read this report. Please leave out the names of real productions and pictures that identify people.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you were trying to do, and what happened instead. Copy any message exactly as it appeared.
+    validations:
+      required: true
+  - type: textarea
+    id: media
+    attributes:
+      label: Media
+      description: Your switcher, cameras and recording formats, as far as you know
+      placeholder: "Example: ATEM Mini Extreme ISO G2 at 59.94p. Four cameras, MP4 and MXF"
+  - type: dropdown
+    id: editor
+    attributes:
+      label: Editing software
+      options:
+        - DaVinci Resolve Studio
+        - DaVinci Resolve (free)
+        - Premiere Pro
+        - Not sent yet
+  - type: input
+    id: version
+    attributes:
+      label: matchback version
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: macOS 26.2, Windows 11
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: This is matchback.log from Help > Show Log File. It contains the names and locations of your files. Remove anything you don't want to share before pasting it.
+      render: text

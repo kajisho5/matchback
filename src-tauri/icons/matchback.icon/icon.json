@@ -1,0 +1,45 @@
+{
+  "fill": {
+    "solid": "display-p3:0.04314,0.04314,0.05031,1.00000"
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "original.svg",
+          "name": "original",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "image-name": "recording.svg",
+          "name": "recording",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          }
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": "shared"
+  }
+}

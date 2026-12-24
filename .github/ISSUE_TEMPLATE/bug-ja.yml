@@ -1,0 +1,45 @@
+name: 不具合の報告
+description: うまく動かないときは、ここから知らせてください
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        実際の案件の名前や、映っている人が分かる画面は載せないでください。この報告は、だれでも読めます。
+  - type: textarea
+    id: what
+    attributes:
+      label: 何が起きましたか
+      description: 何をしようとして、どうなったか。画面に出た文があれば、そのまま書いてください。
+    validations:
+      required: true
+  - type: textarea
+    id: media
+    attributes:
+      label: 素材
+      description: スイッチャーとカメラの機種、録画の形式（分かる範囲で）
+      placeholder: "例：ATEM Mini Extreme ISO G2、59.94p。カメラは4台、MP4とMXF"
+  - type: dropdown
+    id: editor
+    attributes:
+      label: 編集ソフト
+      options:
+        - DaVinci Resolve Studio
+        - DaVinci Resolve（無料）
+        - Premiere Pro
+        - まだ渡していない
+  - type: input
+    id: version
+    attributes:
+      label: matchbackのバージョン
+  - type: input
+    id: os
+    attributes:
+      label: OS
+      placeholder: macOS 26.2、Windows 11 など
+  - type: textarea
+    id: log
+    attributes:
+      label: ログ
+      description: 「ヘルプ」＞「ログの場所を開く」で出てくる matchback.log です。素材の名前と場所が書かれているので、見せたくない所は消してから貼ってください。
+      render: text

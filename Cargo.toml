@@ -1,0 +1,36 @@
+[workspace]
+resolver = "3"
+members = ["engine", "src-tauri"]
+default-members = ["engine", "src-tauri"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+repository = "https://github.com/kajisho5/matchback"
+
+[workspace.dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+
+# 合わせる処理は計算が中心なので、開発中もそこだけは最適化して動かす
+[profile.dev]
+debug = "line-tables-only"
+[profile.dev.package]
+matchback-engine.opt-level = 3
+rustfft.opt-level = 3
+realfft.opt-level = 3
+num-complex.opt-level = 3
+num-traits.opt-level = 3
+transpose.opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true
+
+[workspace.lints.clippy]
+chunks_exact_to_as_chunks = "allow"
+collapsible_if = "allow"
+type_complexity = "allow"

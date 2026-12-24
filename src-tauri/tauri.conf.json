@@ -1,0 +1,83 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "matchback",
+  "identifier": "io.github.kajisho5.matchback",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:1420",
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: blob: pic: http://pic.localhost; connect-src ipc: http://ipc.localhost pic: http://pic.localhost; style-src 'self' 'unsafe-inline'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "app",
+      "nsis"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico",
+      "icons/matchback.icon"
+    ],
+    "category": "Video",
+    "publisher": "Shogo Kajiyama",
+    "homepage": "https://github.com/kajisho5/matchback",
+    "shortDescription": "Replaces a switcher's ISO recording with the camera originals",
+    "copyright": "© 2026 Shogo Kajiyama",
+    "fileAssociations": [
+      {
+        "ext": ["matchback"],
+        "name": "matchback Project",
+        "description": "matchback Project",
+        "role": "Editor",
+        "rank": "Owner",
+        "exportedType": {
+          "identifier": "io.github.kajisho5.matchback.project",
+          "conformsTo": ["public.json"]
+        }
+      }
+    ],
+    "licenseFile": "../LICENSE",
+    "externalBin": [
+      "binaries/ffmpeg",
+      "binaries/ffprobe"
+    ],
+    "macOS": {
+      "minimumSystemVersion": "13.0"
+    },
+    "windows": {
+      "nsis": {
+        "languages": [
+          "English",
+          "Japanese"
+        ],
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "sidebarImage": "../installer/sidebar.bmp",
+        "headerImage": "../installer/header.bmp",
+        "installerHooks": "../installer/hooks.nsh"
+      }
+    },
+    "resources": {
+      "resources/licenses.txt": "licenses.txt"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhCNzJGMTAwQTFGRENDQTAKUldTZ3pQMmhBUEZ5aTd6SDIxUVkxVHJyMC9TWDNZbmtjajM5R1JzcXppYnRBVERvV1h3RjJMMmsK",
+      "endpoints": [
+        "https://raw.githubusercontent.com/kajisho5/matchback/main/updater/latest.json"
+      ]
+    }
+  }
+}
