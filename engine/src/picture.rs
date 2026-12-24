@@ -20,6 +20,17 @@ pub struct Hit {
     pub motion: f64,
 }
 
+impl Hit {
+    /// となりのフレームとの差がはっきりしていて、1か所だけでも当てになるか
+    pub fn clear(&self) -> bool {
+        self.margin() > 0.02
+    }
+    /// 次に良い所との差
+    pub fn margin(&self) -> f64 {
+        self.score - self.second
+    }
+}
+
 /// 比べる相手。`first` は絵の1枚目が何フレーム目か、`fps` は1秒のフレーム数。
 pub struct Strip<'a> {
     pub pic: &'a [u8],

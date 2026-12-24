@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 /// 合わせ方を変えたら増やす。古い控えは使わない
-const LOGIC: u32 = 2;
+const LOGIC: u32 = 3;
 
 /// 中身が同じファイルかを、大きさと更新日時で見る
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

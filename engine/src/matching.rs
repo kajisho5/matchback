@@ -18,6 +18,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// 1か所を見くらべる長さ（フレーム）
 const LOOK: i64 = 60;
+/// 動きがゆっくりで、どこを測っても決め手に欠けるとき、これだけの場所がそろって初めて決める
+const CROWD: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -354,9 +356,20 @@ impl<'a> Matcher<'a> {
     /// 決めたカメラのISOと何か所も見くらべて、1フレーム単位の位置を集める
     fn measure(&self, m: &Media, cam: u32, lag: f64) -> Result<Vec<Hit>> {
         let (a, b) = self.covered(m, lag);
-        let wanted = ((b - a) / 180).clamp(3, 14) as usize;
-        let hits = share(&self.spots(cam, a, b, wanted), |&k| self.look(m, cam, k, lag, 0.3));
-        Ok(hits.into_iter().collect::<Result<Vec<_>>>()?.into_iter().flatten().filter(|h| h.motion > 0.5 && h.score > 0.5 && h.score - h.second > 0.02).collect())
+        let look = |wanted: usize| -> Result<Vec<Hit>> {
+            let hits = share(&self.spots(cam, a, b, wanted), |&k| self.look(m, cam, k, lag, 0.3));
+            Ok(hits.into_iter().collect::<Result<Vec<_>>>()?.into_iter().flatten().filter(|h| h.motion > 0.5 && h.score > 0.5).collect())
+        };
+        let some = ((b - a) / 180).clamp(3, 14) as usize;
+        let hits = look(some)?;
+        let clear: Vec<Hit> = hits.iter().filter(|h| h.clear()).copied().collect();
+        if clear.len() >= 3 {
+            return Ok(clear);
+        }
+        // ゆっくり動く絵は、となりのフレームともよく似ている。1か所では決め手にならないので、場所を増やして、そろい方で決める
+        let more = ((b - a) / LOOK).clamp(3, 14) as usize;
+        let hits = if more > some { look(more)? } else { hits };
+        Ok(hits.into_iter().filter(|h| h.score > 0.85 && h.margin() > 0.002).collect())
     }
 
     /// 1本を合わせる。最後の仕上げは、同じカメラの素材をまとめて settle で行う。
@@ -435,6 +448,11 @@ fn solve(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Vec<f64> {
     (0..n).map(|i| if a[i][i].abs() < 1e-12 { 0.0 } else { b[i] / a[i][i] }).collect()
 }
 
+/// 測った所の重み。決め手に欠ける所ほど、軽く見る
+fn trust(h: &Hit) -> f64 {
+    if h.clear() { 1.0 } else { (h.margin() / 0.02).powi(2).max(0.01) }
+}
+
 /// 同じカメラの素材は、クロックのずれが共通。外れた測定を捨てながら、直線を当てはめる。
 pub fn settle(group: &mut [&mut Found], fps: f64) {
     let mut group: Vec<&mut &mut Found> = group.iter_mut().filter(|f| f.how != How::Hand).collect();
@@ -451,13 +469,14 @@ pub fn settle(group: &mut [&mut Found], fps: f64) {
         let (mut a, mut b) = (vec![vec![0f64; n]; n], vec![0f64; n]);
         for (r, &i) in live.iter().enumerate() {
             for h in &hits[i] {
-                a[r][r] += 1.0;
-                b[r] += h.lag;
+                let w = trust(h);
+                a[r][r] += w;
+                b[r] += w * h.lag;
                 if drift {
-                    a[r][n - 1] += h.at;
-                    a[n - 1][r] += h.at;
-                    a[n - 1][n - 1] += h.at * h.at;
-                    b[n - 1] += h.at * h.lag;
+                    a[r][n - 1] += w * h.at;
+                    a[n - 1][r] += w * h.at;
+                    a[n - 1][n - 1] += w * h.at * h.at;
+                    b[n - 1] += w * h.at * h.lag;
                 }
             }
         }
@@ -469,11 +488,15 @@ pub fn settle(group: &mut [&mut Found], fps: f64) {
         let (off, i, j) = live
             .iter()
             .flat_map(|&i| hits[i].iter().enumerate().map(move |(j, h)| (i, j, *h)))
-            .map(|(i, j, h)| ((h.lag - (group[i].lag + slope * h.at)).abs(), i, j))
+            .map(|(i, j, h)| {
+                let unit = (1.0 / fps).max(0.5 / group[i].media.rate.fps());
+                // ゆっくり動く絵は、正しくても1フレームほど前後する
+                let room = if h.clear() { 0.85 } else { 1.5 };
+                ((h.lag - (group[i].lag + slope * h.at)).abs() / (room * unit), i, j)
+            })
             .max_by(|p, q| p.0.total_cmp(&q.0))
             .unwrap();
-        let unit = (1.0 / fps).max(0.5 / group[i].media.rate.fps());
-        if off <= 0.85 * unit || hits[i].len() <= 2 {
+        if off <= 1.0 || hits[i].len() <= 2 {
             break;
         }
         hits[i].remove(j);
@@ -488,7 +511,8 @@ pub fn settle(group: &mut [&mut Found], fps: f64) {
         }
         let worst = h.iter().map(|v| (v.lag - f.lag - f.slope * v.at).abs()).fold(0.0, f64::max) * fps;
         let dropped = f.hits.len() - h.len();
-        let good = h.len() >= 3 && dropped <= (h.len() / 4).max(1) && worst < 1.0 && f.slope.abs() < 6e-4;
+        let sure = if h.iter().filter(|v| v.clear()).count() >= 3 { worst < 1.0 } else { h.len() >= CROWD && worst < 2.0 };
+        let good = sure && dropped <= (h.len() / 4).max(1) && f.slope.abs() < 6e-4;
         f.worst = Some(worst);
         f.status = if good { Status::Matched } else { Status::Undecided };
         f.note = if good { Text::default() } else { text!("測定した位置がそろわず、確定できませんでした。", "The measured positions didn't agree.") };
@@ -526,6 +550,34 @@ mod tests {
         let mut b = found(vec![]);
         settle(&mut [&mut b], 59.94);
         assert_eq!(b.status, Status::Undecided);
+    }
+
+    /// ゆっくり動く絵の測定。となりのフレームとの差が小さい
+    fn slow(lags: &[f64]) -> Found {
+        let mut f = found(lags.iter().enumerate().map(|(i, l)| (i as f64 * 7.0, *l)).collect());
+        f.hits.iter_mut().for_each(|h| h.second = h.score - 0.006);
+        f
+    }
+
+    #[test]
+    fn ゆっくり動く絵は多くの場所がそろえば決める() {
+        let one = 1.0 / 29.97;
+        // 14か所のうち4か所が、1フレーム手前を指している
+        let mut a = slow(&[2.0, 2.0, 2.0 - one, 2.0, 2.0, 2.0 - one, 2.0, 2.0 - one, 2.0, 2.0, 2.0, 2.0 - one, 2.0, 2.0]);
+        settle(&mut [&mut a], 29.97);
+        assert_eq!(a.status, Status::Matched);
+        assert!((a.time(45.0) - 47.0).abs() < 0.5 * one, "{} {}", a.lag, a.slope);
+    }
+
+    #[test]
+    fn ゆっくり動く絵が少ないかばらばらなら決めない() {
+        let mut few = slow(&[2.0; 7]);
+        settle(&mut [&mut few], 29.97);
+        assert_eq!(few.status, Status::Undecided);
+        // ±0.3秒のどこかを、でたらめに指している
+        let mut wild = slow(&[2.21, 1.84, 2.05, 1.72, 2.29, 1.95, 2.13, 1.78, 2.02, 2.26, 1.88, 2.17, 1.74, 2.09]);
+        settle(&mut [&mut wild], 29.97);
+        assert_eq!(wild.status, Status::Undecided);
     }
 
     #[test]
