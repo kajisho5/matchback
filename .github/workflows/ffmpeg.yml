@@ -10,8 +10,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: mac-arm64, os: macos-15 }
-          - { target: mac-x64, os: macos-15 }
+          # リリースのときと同じ macOS で作る
+          - { target: mac-arm64, os: macos-26 }
+          - { target: mac-x64, os: macos-26 }
           - { target: win-x64, os: ubuntu-24.04 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -21,7 +22,7 @@ jobs:
         id: cache
         with:
           path: out
-          key: ffmpeg-${{ matrix.target }}-${{ hashFiles('tools/ffmpeg/build.sh') }}
+          key: ffmpeg-${{ matrix.target }}-${{ matrix.os }}-${{ hashFiles('tools/ffmpeg/build.sh') }}
       - name: 道具
         if: steps.cache.outputs.cache-hit != 'true'
         run: |

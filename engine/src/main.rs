@@ -78,7 +78,7 @@ fn run(args: &[String]) -> engine::trouble::Result<()> {
         };
         let s = Instant::now();
         let got = m.place(&media, &|_| {})?;
-        println!("  {}: カメラ{:?} {:?} 測定{}か所 {:.1}秒", media.name(), got.camera, got.how, got.hits.len(), s.elapsed().as_secs_f64());
+        println!("  {}: カメラ{} {:?} 測定{}か所 {:.1}秒", media.name(), got.camera.map_or("？".into(), |c| c.to_string()), got.how, got.hits.len(), s.elapsed().as_secs_f64());
         found.push(got);
     }
     for cam in show.cameras.keys() {
@@ -87,7 +87,7 @@ fn run(args: &[String]) -> engine::trouble::Result<()> {
     }
     for f in &found {
         let s = if f.status == Status::Matched { "同期" } else { "要確認" };
-        println!("[{s}] カメラ{:?} {} {:+.4}秒 {:+.0}ppm 測定{} 外れ{:.2?}フレーム {}", f.camera, f.media.name(), f.lag, f.slope * 1e6, f.hits.len(), f.worst, f.note);
+        println!("[{s}] カメラ{} {} {:+.4}秒 {:+.0}ppm 測定{} 外れ{}フレーム {}", f.camera.map_or("？".into(), |c| c.to_string()), f.media.name(), f.lag, f.slope * 1e6, f.hits.len(), f.worst.map_or("？".into(), |w| format!("{w:.2}")), f.note);
     }
     let plan = plan::build(&show, &found.iter().collect::<Vec<_>>());
     println!("補正した所{:?}\n{:.1}秒", plan.slips.iter().map(|s| (s.camera, s.at, s.seen)).collect::<Vec<_>>(), t.elapsed().as_secs_f64());

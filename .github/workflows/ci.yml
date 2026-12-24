@@ -138,6 +138,9 @@ jobs:
             cp target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe* built/
           fi
           ls -la "${OLDPWD:-.}/built"
+      - name: dmgの窓を見る
+        if: runner.os == 'macOS'
+        run: tests/app/dmg.sh target/universal-apple-darwin/release/bundle/macos/matchback.app shots
       # 古いバージョンのアプリを作り、手元に用意した新しいバージョンへ、自分で入れ替わらせる
       - name: 自動アップデートを試す
         if: env.TAURI_SIGNING_PRIVATE_KEY != ''

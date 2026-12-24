@@ -9,6 +9,9 @@
 1. 古いアプリを入れて開き、架空の本番を合わせさせる
 2. 合わせ終わったら、新しいバージョンがあると教える。古いアプリが自分で入れ替えて開き直す
 3. 控えを消しておくので、もう一度合わせ終われば、新しいアプリが素材を開き直したと分かる
+4. プロジェクトファイルをダブルクリックしたのと同じように開き、アプリが立ち上がって合わせ始めるかを見る
+
+Windowsでは、インストールの画面も1枚ずつ撮る。
 """
 import json
 import os
@@ -20,7 +23,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from common import NAMES, answers, data_dir, picture, w
+from common import NAMES, answers, data_dir, keep_log, picture, w
 
 PORT = 8123
 MAC = sys.platform == "darwin"
@@ -52,6 +55,62 @@ def running():
     return {int(x) for x in out}
 
 
+def setup(exe, name, finish):
+    """インストールの画面を、「次へ」で進めながら1枚ずつ撮る。finish でなければ、最後まで進めずにやめる"""
+    import ctypes
+    from ctypes import wintypes
+
+    user = ctypes.windll.user32
+    p = subprocess.Popen([str(exe)])
+
+    def window():
+        """いま出ている、このインストーラーの窓"""
+        found = []
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def see(h, _):
+            pid, kind = wintypes.DWORD(), ctypes.create_unicode_buffer(64)
+            user.GetWindowThreadProcessId(h, ctypes.byref(pid))
+            user.GetClassNameW(h, kind, 64)
+            if pid.value == p.pid and kind.value == "#32770" and user.IsWindowVisible(h):
+                found.append(h)
+            return True
+
+        user.EnumWindows(see, 0)
+        return found[0] if found else None
+
+    t = time.time()
+    while not window() and time.time() - t < 60:
+        time.sleep(0.5)
+    last = None
+    for page in range(1, 12):
+        time.sleep(2.5)
+        h = window()
+        if h is None:
+            break
+        user.SetWindowPos(h, -1, 60, 60, 0, 0, 0x0001)  # いちばん手前に出す
+        time.sleep(0.5)
+        to = SHOTS / f"setup_{name}_{page}.png"
+        picture(to)
+        # ファイルを入れている間は「次へ」が押せないので、同じ画面になる。続けて同じなら残さない
+        now = to.read_bytes()
+        if now == last:
+            to.unlink()
+        last = now
+        if not finish and page == 4:
+            user.PostMessageW(h, 0x0111, 2, 0)  # キャンセル
+            time.sleep(1)
+            if q := window():
+                user.PostMessageW(q, 0x0111, 6, 0)  # 「中止しますか」に、はい
+            break
+        if user.IsWindowEnabled(wintypes.HWND(user.GetDlgItem(wintypes.HWND(h), 1))):
+            user.PostMessageW(h, 0x0111, 1, 0)  # 次へ
+    try:
+        p.wait(120)
+    except subprocess.TimeoutExpired:
+        p.kill()
+
+
 def wait(what, ok, limit):
     t = time.time()
     while not ok():
@@ -60,6 +119,12 @@ def wait(what, ok, limit):
             sys.exit(f"{limit}秒待っても進みません：{what}")
         time.sleep(1)
     print(f"{what}：{time.time() - t:.0f}秒", flush=True)
+
+
+def close():
+    for p in running():
+        subprocess.run(["kill", str(p)] if MAC else ["taskkill", "/F", "/PID", str(p)], check=False)
+    time.sleep(2)
 
 
 OLD, NEW, VERSION, MEDIA, SHOTS = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), sys.argv[3], Path(sys.argv[4]).resolve(), Path(sys.argv[5]).resolve()
@@ -93,10 +158,13 @@ if MAC:
     shutil.rmtree(HOME, ignore_errors=True)
     subprocess.run(["ditto", str(OLD), str(HOME)], check=True)
 else:
-    subprocess.run([str(OLD), "/S"], check=True)
+    setup(OLD, "ja", True)
+    time.sleep(3)
 before = installed()
 print("はじめ", before, flush=True)
-assert before != VERSION, "古いアプリのバージョンが、新しい物と同じです"
+assert before and before != VERSION, "古いアプリが入っていないか、バージョンが新しい物と同じです"
+# 最後の画面の「実行する」で開いた分は、いったん閉じる
+close()
 
 subprocess.Popen([str(EXE), str(MEDIA / w.SHOW), str(MEDIA / "カメラ素材")], env=os.environ | {"MATCHBACK_UPDATE_NOW": "1"})
 wait("古いアプリが合わせ終わるまで", lambda: NAMES <= answers().keys(), 600)
@@ -110,5 +178,24 @@ time.sleep(5)
 picture(SHOTS / "4_入れ替わったあと.png")
 print("おわり", installed(), "動いているか", bool(running()), "聞かれた物", asked)
 assert running() and not first & running(), "古いアプリが残っているか、新しいアプリが動いていません"
-for p in running():
-    subprocess.run(["kill", str(p)] if MAC else ["taskkill", "/F", "/PID", str(p)], check=False)
+keep_log(SHOTS / "4_log.txt")
+close()
+
+# プロジェクトファイルを、別の名前のフォルダに置いて開く。場所は、プロジェクトファイルから見た書き方だけを頼りに見つけさせる
+shutil.rmtree(data_dir() / "results", ignore_errors=True)
+clips = sorted(f for f in (MEDIA / "カメラ素材").rglob("*") if f.name in NAMES)
+place = lambda p: {"path": f"/もう無い場所/{p.name}", "near": p.relative_to(MEDIA).as_posix()}
+book = {"matchback": 1, "version": VERSION, "name": w.SHOW, "recording": place(MEDIA / w.SHOW), "clips": [place(c) | {"size": None, "found": None, "shift": 0, "used": True} for c in clips]}
+file = MEDIA / "冬の試験.matchback"
+file.write_text(json.dumps(book, ensure_ascii=False), encoding="utf-8")
+if MAC:
+    subprocess.run(["open", str(file), "--args", "-AppleLanguages", "(ja)"], check=True)
+else:
+    os.startfile(file)
+wait("プロジェクトファイルから開いて、合わせ終わるまで", lambda: NAMES <= answers().keys(), 600)
+time.sleep(5)
+picture(SHOTS / "5_プロジェクトファイルから開いた.png")
+keep_log(SHOTS / "5_log.txt")
+close()
+if not MAC:
+    setup(NEW, "en", False)

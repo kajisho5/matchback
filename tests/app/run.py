@@ -10,7 +10,7 @@ import sys
 import time
 from pathlib import Path
 
-from common import NAMES, answers, picture, w
+from common import NAMES, answers, keep_log, picture, speak, w
 
 
 def wrong(name, f):
@@ -31,13 +31,23 @@ def wrong(name, f):
     return f"{worst}コマずれている" if worst > 1 else None
 
 
+def menu(to):
+    """Macの画面上端のメニューを開いて撮る。見た目を見るためだけなので、開けなくても先へ進む"""
+    script = 'tell application "System Events" to tell process "matchback" to click menu bar item 3 of menu bar 1'
+    got = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=60)
+    print("メニュー:", (got.stdout + got.stderr).strip())
+    time.sleep(1)
+    picture(to)
+
+
 def main():
     app, media, shots = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve()
+    speak("ja")
     t = time.time()
     p = subprocess.Popen([str(app), str(media / w.SHOW), str(media / "カメラ素材")])
     try:
         time.sleep(12)
-        picture(shots / "1_合わせている間.png")
+        picture(shots / "1_同期している間.png")
         while time.time() - t < 900:
             if p.poll() is not None:
                 sys.exit(f"アプリが途中で終わりました（{p.returncode}）")
@@ -50,7 +60,10 @@ def main():
         print(f"{len(NAMES)}本を合わせ終わるまで {time.time() - t:.0f}秒")
         time.sleep(6)
         picture(shots / "2_そろったとき.png")
+        if sys.platform == "darwin":
+            menu(shots / "2_メニュー.png")
     finally:
+        keep_log(shots / "1_log.txt")
         p.terminate()
         try:
             p.wait(10)

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """ロゴとアプリのアイコンを、寸法から書き出す。
 
-    python3 brand/make.py            SVG と、アプリに入れるアイコン（src-tauri/icons）を全部書き直す
+    python3 brand/make.py            SVG、アプリのアイコン（src-tauri/icons）、インストールの画面の絵（installer）を全部書き直す
     python3 brand/make.py --font X   文字の線を、Outfit SemiBold（X）から取り直す
 
 要る物: rsvg-convert、Pillow。文字の線は brand/logo/matchback-wordmark-black.svg に残してあるので、書体は無くてもよい。
 
-印は「継ぎ手」。左の灰色がスイッチャーの収録、右の黄色がカメラの元素材。
+印は「継ぎ手」。左の灰色がISO収録、右の黄色がカメラの元素材。
 形が決まっているので、合う所は1つしかない。
 """
 import io
@@ -20,6 +20,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ICONS = HERE.parent / "src-tauri" / "icons"
 WORD = HERE / "logo" / "matchback-wordmark-black.svg"
+SETUP = HERE.parent / "installer"
 
 YELLOW, GRAY, GROUND, INK, PAPER = "#ffd400", "#8d8d96", "#0b0b0d", "#111113", "#f2f2f4"
 
@@ -93,21 +94,64 @@ def word(font):
     WORD.write_text(svg(round(w, 2), round((top - low) * k, 2), f'<path fill="{INK}" d="{d}"/>'))
 
 
+def letters():
+    """文字の、幅と高さと線"""
+    s = WORD.read_text()
+    w, h = map(float, re.search(r'viewBox="0 0 ([\d.]+) ([\d.]+)', s).groups())
+    return w, h, re.search(r' d="([^"]+)"', s)[1]
+
+
 def lockup(ink):
     """印と文字を横に並べる。小文字の高さの真ん中を、印の真ん中に合わせる"""
-    s = WORD.read_text()
-    w = float(re.search(r'viewBox="0 0 ([\d.]+)', s)[1])
-    d = re.search(r' d="([^"]+)"', s)[1]
+    w, _, d = letters()
     h, small, rise = 116, 48.3, 72.3 - 48.3  # 印の高さ、小文字の高さ、b や h が小文字より高い分
     k = h / 256
     return svg(round(256 * k + 24 + w, 1), h, f'<g transform="scale({k:g})">{pair(GRAY, YELLOW)}</g><path transform="translate({256 * k + 24:.2f} {(h - small) / 2 - rise:.2f})" fill="{ink}" d="{d}"/>')
 
 
-def png(text, size):
+def png(text, w, h=None):
     from PIL import Image
 
-    out = subprocess.run(["rsvg-convert", "-w", str(size), "-h", str(size)], input=text.encode(), capture_output=True, check=True).stdout
+    out = subprocess.run(["rsvg-convert", "-w", str(w), "-h", str(h or w)], input=text.encode(), capture_output=True, check=True).stdout
     return Image.open(io.BytesIO(out)).convert("RGBA")
+
+
+def put(x, y, w, body):
+    """幅256の絵を、幅wにして置く"""
+    return f'<g transform="translate({x:g} {y:g}) scale({w / 256:g})">{body}</g>'
+
+
+def tracks(x, y, w):
+    """タイムラインの帯。左はISO収録（灰色）、右は元素材（黄色）に替わっている"""
+    cuts = [(12, 0), (9, 2), (11, 1), (15, 0), (8, 3), (13, 2), (10, 1), (14, 3), (9, 0), (12, 2), (11, 1)]
+    at, k, out = 0, w / sum(n for n, _ in cuts), ""
+    for row in range(4):
+        out += f'<rect x="{x:g}" y="{y + row * 13:g}" width="{w:g}" height="8" rx="2" fill="#1d1d20"/>'
+    for n, row in cuts:
+        a, b = x + at * k, x + (at + n) * k - 1
+        out += f'<rect x="{a:.2f}" y="{y + row * 13:g}" width="{b - a:.2f}" height="8" rx="2" fill="{GRAY if (a + b) / 2 < x + w / 2 else YELLOW}"/>'
+        at += n
+    return out
+
+
+def setup():
+    """インストールの画面の絵。画面の拡大率が高いパソコンでもにじまないように、2倍の大きさで作る"""
+    SETUP.mkdir(exist_ok=True)
+    w, h, d = letters()
+    name = lambda x, y, width, ink: f'<path transform="translate({x:g} {y:g}) scale({width / w:g})" fill="{ink}" d="{d}"/>'
+    # Windows：最初と最後の画面の左側
+    side = svg(164, 314, f'<rect width="164" height="314" fill="{GROUND}"/>{put(30, 62, 104, pair(GRAY, YELLOW))}{name(30, 172, 104, PAPER)}{tracks(16, 246, 132)}')
+    png(side, 328, 628).convert("RGB").save(SETUP / "sidebar.bmp")
+    # Windows：途中の画面の上端。地が白
+    head = svg(150, 57, f'<rect width="150" height="57" fill="#ffffff"/>{put(10, 9, 38, pair(GRAY, YELLOW))}{name(56, 20.5, 84, INK)}')
+    png(head, 300, 114).convert("RGB").save(SETUP / "header.bmp")
+    # Mac：dmgの窓。名前はFinderが白か黒で書くので、どちらでも読める灰色の上に置く
+    arrow = f'<path d="M296 190H352" stroke="{YELLOW}" stroke-width="9" stroke-linecap="round"/><path d="M340 172L360 190L340 208" fill="none" stroke="{YELLOW}" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>'
+    dmg = svg(660, 400, f'<rect width="660" height="400" fill="{GROUND}"/><rect x="40" y="88" width="580" height="216" rx="14" fill="#75757d"/>{put(40, 26, 42, pair(GRAY, YELLOW))}{name(94, 39, 108, PAPER)}{arrow}')
+    words = '<g text-anchor="middle" font-family="Hiragino Sans, Noto Sans CJK JP, sans-serif"><text x="330" y="342" font-size="15" font-weight="600" fill="{0}">アプリケーションにドラッグしてインストール</text><text x="330" y="365" font-size="13" fill="{1}">Drag matchback to Applications to install</text></g>'.format(PAPER, "#a6a6ad")
+    dmg = dmg.replace("</svg>", words + "</svg>")
+    png(dmg, 660, 400).convert("RGB").save(SETUP / "background.png")
+    png(dmg, 1320, 800).convert("RGB").save(SETUP / "background@2x.png")
 
 
 def main():
@@ -149,6 +193,7 @@ def main():
         "supported-platforms": {"squares": "shared"},
     }
     (glass / "icon.json").write_text(json.dumps(look, indent=2) + "\n")
+    setup()
 
 
 main()

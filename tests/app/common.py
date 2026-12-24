@@ -20,6 +20,20 @@ def data_dir() -> Path:
     return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / ID
 
 
+def speak(lang: str):
+    """画面の言葉を決めておく。何もしなければ、パソコンの言葉になる"""
+    data_dir().mkdir(parents=True, exist_ok=True)
+    (data_dir() / "settings.json").write_text(json.dumps({"lang": lang, "check": True}))
+
+
+def keep_log(to: Path):
+    """アプリのログを、画面写真と一緒に残す"""
+    log = data_dir() / "matchback.log"
+    if log.exists():
+        to.parent.mkdir(parents=True, exist_ok=True)
+        to.write_bytes(log.read_bytes())
+
+
 def answers():
     """アプリの控えにある、素材ごとの答え"""
     for f in (data_dir() / "results").glob("*.json"):

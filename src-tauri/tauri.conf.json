@@ -29,8 +29,23 @@
       "icons/matchback.icon"
     ],
     "category": "Video",
-    "shortDescription": "スイッチャーの収録を、カメラの元素材に差し替える",
-    "copyright": "© 2026 Shogo Kajiyama · MIT",
+    "publisher": "Shogo Kajiyama",
+    "homepage": "https://github.com/kajisho5/matchback",
+    "shortDescription": "Replaces a switcher's ISO recording with the camera originals",
+    "copyright": "© 2026 Shogo Kajiyama",
+    "fileAssociations": [
+      {
+        "ext": ["matchback"],
+        "name": "matchback Project",
+        "description": "matchback Project",
+        "role": "Editor",
+        "rank": "Owner",
+        "exportedType": {
+          "identifier": "io.github.kajisho5.matchback.project",
+          "conformsTo": ["public.json"]
+        }
+      }
+    ],
     "licenseFile": "../LICENSE",
     "externalBin": [
       "binaries/ffmpeg",
@@ -42,9 +57,14 @@
     "windows": {
       "nsis": {
         "languages": [
+          "English",
           "Japanese"
         ],
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "sidebarImage": "../installer/sidebar.bmp",
+        "headerImage": "../installer/header.bmp"
       }
     },
     "resources": {

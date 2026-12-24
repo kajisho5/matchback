@@ -88,7 +88,9 @@ jobs:
       version: ${{ needs.version.outputs.version }}
       build: tools/build-mac.sh
       products: target/universal-apple-darwin/release/bundle/macos/matchback.app
-      app_link: true
+      dmg_settings: installer/settings.py
+      # 透ける材質のアイコンは、macOS 26 でないと作れない
+      runner: macos-26
     secrets: inherit
 
   # 公証済みの .app を固めて、アップデート用の鍵で署名する
