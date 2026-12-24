@@ -167,6 +167,7 @@ export const ja = {
     reveal: MAC ? "Finderに表示" : "エクスプローラーで表示",
     revealShow: MAC ? "ISO収録をFinderに表示" : "ISO収録をエクスプローラーで表示",
     camera: "カメラ",
+    cameras: "カメラ",
     choose: "選択してください",
     auto: "映像で判別します",
     rate: "フレームレート",

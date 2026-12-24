@@ -143,6 +143,8 @@ function set(p: Prefs) {
 
 /** 設定を読み、替わったら追いかける。画面の言葉は、ここで決まる */
 export async function settle() {
+  // 設定を読めなかったときも、ブラウザの部品が知っている言葉で出す
+  set(prefs);
   await listen<Prefs>("prefs", (e) => set(e.payload));
   const [p, os] = await invoke<[Prefs, string]>("prefs");
   system = os || system;

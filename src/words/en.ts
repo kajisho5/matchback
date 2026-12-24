@@ -166,6 +166,7 @@ export const en: Words = {
     reveal: MAC ? "Show in Finder" : "Show in Explorer",
     revealShow: MAC ? "Show the ISO recording in Finder" : "Show the ISO recording in Explorer",
     camera: "Camera",
+    cameras: "Cameras",
     choose: "Choose a camera",
     auto: "Identified from the picture",
     rate: "Frame rate",

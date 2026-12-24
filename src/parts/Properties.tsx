@@ -253,7 +253,7 @@ function OfShow({ view }: { view: View }) {
     <>
       <Head text={show.name} open={{ label: w.revealShow, path: show.root }} />
       <div className="pt-2">
-        <Prop l={w.camera}>{t.media.camerasLong(show.cameras.length)}</Prop>
+        <Prop l={w.cameras}>{t.media.cameras(show.cameras.length)}</Prop>
         <Prop l={w.format}>
           {show.width}×{show.height} {rateLabel(show)}
         </Prop>

@@ -72,7 +72,7 @@ Choose File > Export for Premiere… or Export for DaVinci…, then import that 
 | Space | Play / stop |
 | ← → (Shift: 1 second) | Back / forward 1 frame |
 | ↑ ↓ | Previous / next cut |
-| Alt+← → (Shift: 1 second) | Move the selected clip 1 frame |
+| Alt (Option on a Mac)+← → (Shift: 1 second) | Move the selected clip 1 frame |
 | W | Wipe compare |
 | Ctrl+S (⌘S on a Mac) | Save the project |
 
