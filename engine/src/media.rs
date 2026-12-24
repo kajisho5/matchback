@@ -1,0 +1,228 @@
+//! 素材ファイルを読む係。FFmpegで、必要な所だけを小さくして取り出す。
+use crate::timecode::{Clock, Rate};
+use crate::tools::{Running, Stop, ffmpeg, ffprobe, fill, read_all};
+use crate::trouble::{Result, Trouble};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+/// 音合わせに使う周波数。声や楽器の主な帯域が残る最低限。
+pub const SR: usize = 8000;
+/// 絵合わせに使う大きさ
+pub const PIC: (usize, usize) = (64, 32);
+pub const PIX: usize = PIC.0 * PIC.1;
+/// 上下8%は、カメラの表示（残量や時刻など）が乗ることがあるので見ない
+const CROP: &str = "crop=iw:trunc(ih*0.84/2)*2:0:trunc(ih*0.08/2)*2";
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Media {
+    pub path: PathBuf,
+    pub seconds: f64,
+    pub rate: Rate,
+    pub frames: i64,
+    /// コマ数がファイルに書いてあったか（書いていなければ長さから計算した値）
+    pub counted: bool,
+    pub size: (u32, u32),
+    pub tc: Option<String>,
+    /// 音の入り方。1つの数字が1本の音声、中身はチャンネル数
+    pub audio: Vec<u32>,
+    pub codec: String,
+    /// コマの間隔がそろっていない（スマホなど）
+    pub uneven: bool,
+    pub interlaced: bool,
+    /// ファイルの頭から、映像の最初のコマまでの秒
+    pub lead: f64,
+}
+
+impl Media {
+    pub fn channels(&self) -> usize {
+        self.audio.iter().sum::<u32>() as usize
+    }
+    pub fn name(&self) -> String {
+        self.path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+    }
+    /// タイムコードの頭（コマ数）。書いていなければ0。
+    pub fn start(&self) -> i64 {
+        let Some(tc) = &self.tc else { return 0 };
+        Clock::new(self.rate, tc.contains(';')).frame(tc).unwrap_or(0)
+    }
+    pub fn drop(&self) -> bool {
+        self.tc.as_ref().is_some_and(|t| t.contains(';'))
+    }
+}
+
+fn num(v: &Value) -> Option<f64> {
+    v.as_f64().or_else(|| v.as_str()?.parse().ok())
+}
+
+fn ratio(v: &Value) -> Option<f64> {
+    let (a, b) = v.as_str()?.split_once('/')?;
+    let (a, b): (f64, f64) = (a.parse().ok()?, b.parse().ok()?);
+    (a > 0.0 && b > 0.0).then_some(a / b)
+}
+
+pub fn probe(path: &Path) -> Result<Media> {
+    if !path.is_file() {
+        return Err(Trouble::say("ファイルが見つかりません"));
+    }
+    let mut c = ffprobe();
+    c.args(["-show_streams", "-show_format", "-of", "json"]).arg(path);
+    let raw = read_all(c, &Stop::default()).map_err(|_| Trouble::say("この形式は開けませんでした"))?;
+    let d: Value = serde_json::from_slice(&raw).map_err(|_| Trouble::say("この形式は開けませんでした"))?;
+    let streams = d["streams"].as_array().cloned().unwrap_or_default();
+    let fmt = &d["format"];
+    let v = streams
+        .iter()
+        .find(|s| s["codec_type"] == "video" && s["disposition"]["attached_pic"] != 1 && ratio(&s["avg_frame_rate"]).is_some())
+        .ok_or_else(|| Trouble::say("映像が入っていません"))?;
+    let (avg, nominal) = (ratio(&v["avg_frame_rate"]).unwrap(), ratio(&v["r_frame_rate"]).unwrap_or(0.0));
+    let (rate, uneven) = match (Rate::snap(avg), Rate::snap(nominal)) {
+        (Some(r), _) => (r, false),
+        (None, Some(r)) if (avg / nominal - 1.0).abs() < 0.05 => (r, true),
+        _ => return Err(Trouble::say(format!("{avg:.2}コマの素材には対応していません"))),
+    };
+    let seconds = num(&v["duration"]).or_else(|| num(&fmt["duration"])).unwrap_or(0.0);
+    let counted = num(&v["nb_frames"]).filter(|n| *n > 0.0);
+    let frames = counted.unwrap_or_else(|| (seconds * rate.fps()).round()) as i64;
+    if frames < 1 {
+        return Err(Trouble::say("映像の長さが分かりません"));
+    }
+    let tc = streams.iter().map(|s| &s["tags"]).chain([&fmt["tags"]]).find_map(|t| t["timecode"].as_str().map(String::from));
+    let start = |x: &Value| num(&x["start_time"]);
+    let lead = match (start(v), start(fmt)) {
+        (Some(a), Some(b)) if a - b > 0.0 && a - b < 10.0 => a - b,
+        _ => 0.0,
+    };
+    let field = v["field_order"].as_str().unwrap_or("progressive");
+    Ok(Media {
+        path: path.to_path_buf(),
+        seconds: frames as f64 / rate.fps(),
+        rate,
+        frames,
+        counted: counted.is_some(),
+        size: (num(&v["width"]).unwrap_or(0.0) as u32, num(&v["height"]).unwrap_or(0.0) as u32),
+        tc,
+        audio: streams.iter().filter(|s| s["codec_type"] == "audio").map(|s| num(&s["channels"]).unwrap_or(0.0) as u32).filter(|n| *n > 0).collect(),
+        codec: v["codec_name"].as_str().unwrap_or("").to_string(),
+        uneven,
+        interlaced: !matches!(field, "progressive" | "unknown"),
+        lead,
+    })
+}
+
+/// 音を頭から順に読む。`each` には、全チャンネルを並べた1かたまり（[ch0, ch1, … の繰り返し]）が届く。
+pub fn listen(m: &Media, stop: &Stop, mut each: impl FnMut(&[f32]) -> Result<()>) -> Result<()> {
+    let ch = m.channels();
+    if ch == 0 {
+        return Ok(());
+    }
+    let mut c = ffmpeg();
+    c.arg("-i").arg(&m.path);
+    if m.audio.len() > 1 {
+        // 音声が何本にも分かれている機種でも、ファイルを読むのは1回で済ませる
+        let from: String = (0..m.audio.len()).map(|i| format!("[0:a:{i}]")).collect();
+        c.args(["-filter_complex", &format!("{from}amerge=inputs={}[a]", m.audio.len()), "-map", "[a]"]);
+    } else {
+        c.args(["-map", "0:a:0"]);
+    }
+    c.args(["-ar", &SR.to_string(), "-f", "f32le", "-"]);
+    let mut run = Running::start(c)?;
+    let mut raw = vec![0u8; 4 * ch * SR];
+    let mut x = Vec::with_capacity(ch * SR);
+    loop {
+        stop.check()?;
+        let n = fill(run.out(), &mut raw)?;
+        x.clear();
+        x.extend(raw[..n - n % (4 * ch)].chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())));
+        if x.is_empty() {
+            break;
+        }
+        each(&x)?;
+    }
+    run.finish()
+}
+
+/// 小さい白黒の絵。1コマが PIX バイト。
+pub type Pictures = Arc<Vec<u8>>;
+
+/// 同じ所を何度も読まないための控え。
+#[derive(Default)]
+pub struct Album {
+    seen: Mutex<HashMap<(PathBuf, i64, i64), Pictures>>,
+}
+
+/// 大きい絵は、パソコンに付いている再生用の回路に手伝わせる（MacとWindows）
+pub fn fast(m: &Media) -> &'static [&'static str] {
+    if cfg!(any(target_os = "macos", windows)) && m.size.0 > 2000 { &["-hwaccel", "auto"] } else { &[] }
+}
+
+/// 頭から何秒の所を読めば、first コマ目から始まるか
+pub fn seek(m: &Media, first: i64) -> Option<String> {
+    (first > 0).then(|| format!("{:.6}", m.lead + (first as f64 - 0.5) / m.rate.fps()))
+}
+
+impl Album {
+    /// first コマ目から count コマを、小さい白黒で読む。端で足りなければ読めたぶんだけ返す。
+    pub fn pictures(&self, m: &Media, first: i64, count: i64, stop: &Stop) -> Result<Pictures> {
+        let first = first.max(0);
+        let count = count.min(m.frames - first);
+        if count <= 0 {
+            return Ok(Arc::default());
+        }
+        let key = (m.path.clone(), first, count);
+        if let Some(p) = self.seen.lock().unwrap().get(&key) {
+            return Ok(p.clone());
+        }
+        let read = |hw: &[&str]| -> Result<Vec<u8>> {
+            let mut c = ffmpeg();
+            c.args(hw).args(["-threads", "2"]);
+            if let Some(s) = seek(m, first) {
+                c.args(["-ss", &s]);
+            }
+            c.arg("-i").arg(&m.path);
+            c.args(["-map", "0:v:0", "-frames:v", &count.to_string(), "-fps_mode", "passthrough"]);
+            c.args(["-vf", &format!("{CROP},scale={}:{}:flags=area,format=gray", PIC.0, PIC.1), "-f", "rawvideo", "-"]);
+            read_all(c, stop)
+        };
+        let hw = fast(m);
+        let mut out = read(hw)?;
+        if out.is_empty() && !hw.is_empty() {
+            out = read(&[])?;
+        }
+        out.truncate(out.len() / PIX * PIX);
+        let out = Arc::new(out);
+        let mut seen = self.seen.lock().unwrap();
+        if seen.len() > 1500 {
+            seen.clear();
+        }
+        seen.insert(key, out.clone());
+        Ok(out)
+    }
+
+    /// 全編を、間を飛ばしながら小さい白黒で読む。step コマごとに1枚。
+    pub fn skim(&self, m: &Media, step: i64, stop: &Stop, mut each: impl FnMut(f32)) -> Result<Vec<u8>> {
+        let mut c = ffmpeg();
+        c.args(fast(m)).arg("-i").arg(&m.path);
+        c.args(["-map", "0:v:0", "-fps_mode", "passthrough"]);
+        c.args(["-vf", &format!("framestep={step},{CROP},scale={}:{}:flags=area,format=gray", PIC.0, PIC.1), "-f", "rawvideo", "-"]);
+        let mut run = Running::start(c)?;
+        let mut out = Vec::new();
+        let mut buf = vec![0u8; PIX * 32];
+        let total = (m.frames / step).max(1) as f32;
+        loop {
+            stop.check()?;
+            let n = run.out().read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            out.extend_from_slice(&buf[..n]);
+            each((out.len() / PIX) as f32 / total);
+        }
+        run.finish()?;
+        out.truncate(out.len() / PIX * PIX);
+        Ok(out)
+    }
+}

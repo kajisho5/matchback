@@ -1,0 +1,430 @@
+//! DaVinci Resolve Studio に、できたタイムラインを直接送る係。
+//!
+//! DaVinciに付いてくる fuscript という小さなプログラムに命令を渡す。追加で入れてもらう物は無い。
+//! どんな状態のときに何が返ってくるかは、実機で1つずつ調べた（docs/DAVINCI.md）。
+mod system;
+
+use crate::show::Show;
+use crate::export::fcpxml;
+use crate::media::Media;
+use crate::plan::Plan;
+use crate::timecode::Rate;
+use crate::tools::{Running, Stop, command};
+use serde::{Deserialize, Serialize};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+pub use system::to_front;
+
+/// いまのDaVinci
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Now {
+    /// 入っていない
+    Missing,
+    /// 閉じている
+    Closed,
+    /// 動いているが、返事が無い（起動の途中か、外からの指示を受け付けない設定）
+    Silent,
+    /// 話せる
+    Open {
+        version: String,
+        /// 足せるプロジェクトが開いていれば、その名前。保存していない無題なら空文字
+        project: Option<String>,
+        fps: String,
+        rendering: bool,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum To {
+    /// いま開いているプロジェクトに足す
+    Open,
+    /// 新しいプロジェクトを作る
+    New,
+}
+
+/// 送っている間のようす
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Step {
+    /// DaVinciを開いている
+    Opening,
+    /// 書き出しが終わるのを待っている
+    Rendering,
+    /// 設定などの画面が閉じるのを待っている
+    Window,
+    /// 素材をDaVinciに確かめてもらっている
+    Asking,
+    /// 読み込んでいる
+    Loading,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sent {
+    pub project: String,
+    pub timeline: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "why", rename_all = "snake_case")]
+pub enum Problem {
+    Cancelled,
+    /// DaVinciが見つからない
+    Missing,
+    /// 外からの指示を受け付けない設定か、無料のDaVinci
+    Refused,
+    /// 待っている間に閉じたか、落ちた
+    Quit,
+    /// 起動か終了の途中のまま進まない
+    Stuck,
+    /// 開いているプロジェクトが変わった
+    Changed { now: String },
+    /// 保存していない無題のプロジェクトがあり、切り替えると消えるかもしれない
+    Unsaved,
+    /// 開いているプロジェクトを保存できなかった
+    CannotSave { project: String },
+    /// DaVinciが開けない素材
+    CannotOpen { files: Vec<String> },
+    /// 読み込みに失敗した
+    Failed { project: String, detail: String },
+}
+
+type Answer = Vec<Vec<String>>;
+
+struct Talk {
+    fuscript: PathBuf,
+    desk: PathBuf,
+}
+
+fn lua(s: &str) -> String {
+    let mut o = String::from("\"");
+    for b in s.bytes() {
+        match b {
+            b'"' | b'\\' => {
+                o.push('\\');
+                o.push(b as char);
+            }
+            0..=31 | 127..=255 => o.push_str(&format!("\\{b:03}")),
+            _ => o.push(b as char),
+        }
+    }
+    o + "\""
+}
+
+/// DaVinciに渡す場所の書き方。Windowsでも / で書く
+fn place(p: &Path) -> String {
+    let s = p.to_string_lossy().replace('\\', "/");
+    s.strip_prefix("//?/UNC/").map(|x| format!("//{x}")).unwrap_or_else(|| s.strip_prefix("//?/").unwrap_or(&s).to_string())
+}
+
+impl Talk {
+    fn new(desk: &Path) -> Option<Talk> {
+        let fuscript = system::fuscript()?;
+        // DaVinciは別の場所で動いているので、途中からの書き方（相対パス）では見つけてもらえない
+        let desk = std::path::absolute(desk).ok()?;
+        std::fs::create_dir_all(&desk).ok()?;
+        Some(Talk { fuscript, desk })
+    }
+
+    /// 命令を渡して、返ってきた行を集める。
+    ///
+    /// `slow` は、返事に少し時間がかかっているときに1回だけ呼ぶ。`tidy` は、途中で切ると作りかけが残る命令。
+    /// やめるときは合図のファイルを置いて、DaVinciの側で片付けて終わるのを待つ。
+    fn ask(&self, with: &str, body: &str, limit: Duration, stop: &Stop, tidy: bool, slow: &dyn Fn()) -> Result<Answer, Problem> {
+        let (file, flag) = (self.desk.join("ask.lua"), self.desk.join("stop"));
+        let _ = std::fs::remove_file(&flag);
+        let text = format!("local A = {{ stop = {}, {with} }}\n{}\n{body}", lua(&place(&flag)), include_str!("common.lua"));
+        let bad = |e: String| Problem::Failed { project: String::new(), detail: e };
+        std::fs::write(&file, text).map_err(|e| bad(e.to_string()))?;
+        let mut c = command(&self.fuscript);
+        c.args(["-l", "lua"]).arg(&file);
+        let mut run = Running::start(c).map_err(|e| bad(e.to_string()))?;
+        let mut pipe = run.take_out();
+        let read = std::thread::spawn(move || {
+            let mut s = Vec::new();
+            let _ = pipe.read_to_end(&mut s);
+            s
+        });
+        let t = Instant::now();
+        let (mut told, mut asked) = (false, None);
+        while !read.is_finished() {
+            if stop.stopped() {
+                if !tidy || asked.is_some_and(|a: Instant| a.elapsed() > Duration::from_secs(20)) {
+                    return Err(Problem::Cancelled);
+                }
+                if asked.is_none() {
+                    let _ = std::fs::write(&flag, "");
+                    asked = Some(Instant::now());
+                }
+            }
+            if !told && t.elapsed() > Duration::from_millis(700) {
+                told = true;
+                slow();
+            }
+            if t.elapsed() > limit {
+                return Ok(vec![vec!["silent".into()]]);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let raw = read.join().unwrap_or_default();
+        let said = run.said();
+        let mut out = read_lines(&raw);
+        if !said.is_empty() {
+            out.push(vec!["error".into(), said]);
+        }
+        Ok(out)
+    }
+}
+
+/// 「@@名前<TAB>値…」の行だけを拾う。ほかの行は、DaVinciが勝手に出すお知らせ
+fn read_lines(raw: &[u8]) -> Answer {
+    String::from_utf8_lossy(raw).lines().filter_map(|l| l.trim_end_matches('\r').strip_prefix("@@").map(|l| l.split('\t').map(String::from).collect())).collect()
+}
+
+/// 返事の1行。足りない項目は空文字として読む
+struct Line<'a>(&'a [String]);
+
+impl Line<'_> {
+    fn at(&self, i: usize) -> &str {
+        self.0.get(i).map_or("", String::as_str)
+    }
+}
+
+fn get<'a>(a: &'a Answer, k: &str) -> Option<Line<'a>> {
+    a.iter().find(|l| l[0] == k).map(|l| Line(&l[1..]))
+}
+
+/// いまのDaVinciのようすを見る。`desk` は命令を書く作業用のフォルダ。
+pub fn look(desk: &Path) -> Now {
+    let Some(talk) = Talk::new(desk) else { return Now::Missing };
+    if system::running().is_none() {
+        return Now::Closed;
+    }
+    if !system::ready() {
+        return Now::Silent;
+    }
+    let Ok(a) = talk.ask("", include_str!("look.lua"), Duration::from_secs(10), &Stop::default(), false, &|| {}) else { return Now::Silent };
+    let Some(p) = get(&a, "project") else { return Now::Silent };
+    Now::Open {
+        version: get(&a, "product").map(|v| v.at(1).to_string()).unwrap_or_default(),
+        project: match p.at(0) {
+            "named" => Some(p.at(1).to_string()),
+            "unsaved" => Some(String::new()),
+            _ => None,
+        },
+        fps: p.at(2).to_string(),
+        rendering: get(&a, "rendering").is_some_and(|v| v.at(0) == "true"),
+    }
+}
+
+pub struct Order<'a> {
+    pub show: &'a Show,
+    pub plan: &'a Plan,
+    pub to: To,
+    /// 画面に出していた送り先の名前。変わっていたら止める
+    pub expect: Option<String>,
+    pub desk: &'a Path,
+}
+
+/// 送る。DaVinciが閉じていれば開き、手がふさがっていれば待つ。
+pub fn send(o: &Order, tell: &dyn Fn(Step), stop: &Stop) -> Result<Sent, Problem> {
+    let talk = Talk::new(o.desk).ok_or(Problem::Missing)?;
+    let wait = |ms: u64| -> Result<(), Problem> {
+        for _ in 0..ms / 50 {
+            if stop.stopped() {
+                return Err(Problem::Cancelled);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Ok(())
+    };
+
+    // 1. 閉じていれば開いて、話せるようになるまで待つ
+    let (mut opened, mut t) = (false, Instant::now());
+    // 話せる返事が続き始めた時刻と、落ちた案内が出始めた時刻
+    let (mut calm, mut down) = (None, None);
+    let to = loop {
+        let Some(age) = system::running() else {
+            // 閉じている最中に頼まれたときも、閉じ終わってから開き直す
+            if !opened {
+                tell(Step::Opening);
+                system::launch().map_err(|_| Problem::Missing)?;
+                (opened, t) = (true, Instant::now());
+            } else if t.elapsed() > Duration::from_secs(15) {
+                return Err(Problem::Quit);
+            }
+            (calm, down) = (None, None);
+            wait(1000)?;
+            continue;
+        };
+        if system::crashed() {
+            if down.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(5) {
+                return Err(Problem::Quit);
+            }
+        } else {
+            down = None;
+        }
+        // 起動の途中に話しかけると落ちるので、画面が出るまでは待つだけにする
+        let mut so_far = None;
+        if system::ready() {
+            let a = talk.ask("", include_str!("look.lua"), Duration::from_secs(20), stop, false, &|| {})?;
+            if let Some(p) = get(&a, "project") {
+                // 起動の途中でも返事は来る。そのときは、何も無い無題のプロジェクトとページの名前が返る
+                let blank = matches!(p.at(0), "none" | "empty");
+                let page = get(&a, "page").is_some_and(|v| !v.at(0).is_empty());
+                let young = age < Duration::from_secs(60);
+                if !(blank && page && young) {
+                    let since = *calm.get_or_insert_with(Instant::now);
+                    // 開いた直後は、同じ返事が続くことを確かめてから進む
+                    if !young || since.elapsed() >= Duration::from_secs(3) {
+                        // 開いたばかりのDaVinciには、足す先のプロジェクトが無い
+                        break if opened || blank { To::New } else { o.to };
+                    }
+                    so_far = Some(since);
+                }
+            }
+        }
+        calm = so_far;
+        // 立ち上がってだいぶ経つのに返事が無いのは、設定で断られているとき
+        if (age > Duration::from_secs(120) && t.elapsed() > Duration::from_secs(6)) || t.elapsed() > Duration::from_secs(240) {
+            return Err(if system::ready() { Problem::Refused } else { Problem::Stuck });
+        }
+        tell(Step::Opening);
+        wait(1000)?;
+    };
+
+    // 2. 送り先を用意して、素材のタイムコードを確かめる。手がふさがっていれば、空くまで待つ
+    let used: Vec<Media> = o.plan.used().into_iter().cloned().collect();
+    let files: Vec<String> = used.iter().map(|m| lua(&place(&m.path))).collect();
+    let title = format!("{} 元素材", o.show.name);
+    let with = format!(
+        "new = {}, project = {}, name = {}, expect = {}, files = {{ {} }}",
+        to == To::New,
+        lua(&o.show.name),
+        lua(&title),
+        lua(if to == To::Open { o.expect.as_deref().unwrap_or("") } else { "" }),
+        files.join(", ")
+    );
+    // 手がふさがっている間は「待っている」と出し続け、動き出したら切り替える
+    tell(Step::Asking);
+    let ready = loop {
+        let a = talk.ask(&with, include_str!("prepare.lua"), Duration::from_secs(600), stop, true, &|| tell(Step::Asking))?;
+        if get(&a, "stopped").is_some() {
+            return Err(Problem::Cancelled);
+        }
+        if let Some(p) = get(&a, "changed") {
+            return Err(Problem::Changed { now: p.at(0).to_string() });
+        }
+        if get(&a, "no_project").is_some() {
+            return Err(Problem::Changed { now: String::new() });
+        }
+        if get(&a, "unsaved").is_some() {
+            return Err(Problem::Unsaved);
+        }
+        if let Some(p) = get(&a, "cannot_save") {
+            return Err(Problem::CannotSave { project: p.at(0).to_string() });
+        }
+        if get(&a, "ready").is_some() {
+            break a;
+        }
+        match get(&a, "busy") {
+            Some(b) => {
+                let step = if b.at(0) == "rendering" { Step::Rendering } else { Step::Window };
+                tell(step);
+                wait(1500)?;
+            }
+            None if system::running().is_none() => return Err(Problem::Quit),
+            None => return Err(Problem::Failed { project: String::new(), detail: get(&a, "error").map_or_else(|| "返事がありませんでした".into(), |e| e.at(0).to_string()) }),
+        }
+    };
+    let project = get(&ready, "project").map(|p| p.at(1).to_string()).unwrap_or_default();
+    let (id, name) = get(&ready, "place").map(|p| (p.at(0).to_string(), p.at(1).to_string())).unwrap_or_default();
+    // ここから先でやめるときは、用意した場所を片付ける
+    let give_up = |p: Problem| {
+        let _ = talk.ask(&format!("place = {}", lua(&id)), include_str!("clean.lua"), Duration::from_secs(30), &Stop::default(), true, &|| {});
+        Err(p)
+    };
+
+    // 3. DaVinciの読みに合わせて、タイムラインを書く
+    let mut plan = o.plan.clone();
+    let mut refused = vec![];
+    for l in ready.iter().filter(|l| l[0] == "clip") {
+        let Some(m) = l.get(1).and_then(|i| i.parse::<usize>().ok()).and_then(|i| used.get(i.wrapping_sub(1))) else { continue };
+        let Some(tc) = l.get(2).filter(|t| !t.is_empty()) else {
+            refused.push(m.name());
+            continue;
+        };
+        plan.media.insert(m.path.clone(), as_davinci(m, tc, l.get(3).map(String::as_str), l.get(4).map(String::as_str)));
+    }
+    if stop.stopped() {
+        return give_up(Problem::Cancelled);
+    }
+    if !refused.is_empty() {
+        return give_up(Problem::CannotOpen { files: refused });
+    }
+    let file = talk.desk.join("timeline.fcpxml");
+    let bad = |detail: String| Problem::Failed { project: project.clone(), detail };
+    if let Err(e) = std::fs::write(&file, fcpxml::write(o.show, &plan, &name)) {
+        return give_up(bad(e.to_string()));
+    }
+
+    // 4. 読み込ませる。途中で切ると中身が欠けるので、ここだけは最後まで待つ
+    tell(Step::Loading);
+    let with = format!(
+        "new = {}, place = {}, name = {}, multicam = {}, file = {}, root = {}",
+        to == To::New,
+        lua(&id),
+        lua(&name),
+        lua(&format!("{} マルチカム", o.show.name)),
+        lua(&place(&file)),
+        lua(&place(&o.show.root))
+    );
+    let a = talk.ask(&with, include_str!("import.lua"), Duration::from_secs(1800), &Stop::default(), true, &|| {})?;
+    if get(&a, "done").is_none() {
+        if system::running().is_none() {
+            return Err(Problem::Quit);
+        }
+        let why = get(&a, "error").map(|e| e.at(0).to_string());
+        return Err(bad(why.unwrap_or_else(|| "タイムラインの読み込みを、DaVinciが受け付けませんでした".into())));
+    }
+    system::to_front();
+    Ok(Sent { project, timeline: name })
+}
+
+/// 素材の頭のタイムコードと速さを、DaVinciの読みにそろえる。食い違ったまま書くと、読み込みが丸ごと失敗する。
+fn as_davinci(m: &Media, tc: &str, drop: Option<&str>, fps: Option<&str>) -> Media {
+    let mut m = m.clone();
+    let drop = tc.contains(';') || drop == Some("1");
+    m.tc = Some(if drop { tc.rsplit_once([':', ';']).map_or(tc.to_string(), |(a, b)| format!("{a};{b}")) } else { tc.to_string() });
+    if let Some(r) = fps.and_then(Rate::parse) {
+        if (r.fps() / m.rate.fps() - 1.0).abs() < 0.002 {
+            m.rate = r;
+        }
+    }
+    m
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 空の返事でも止まらない() {
+        let a = read_lines("DaVinci Resolve Script Interpreter\r\n@@project\tempty\tUntitled Project\t24\r\n@@page\t\r\n@@done\r\n".as_bytes());
+        assert_eq!(a.len(), 3);
+        assert_eq!(get(&a, "project").unwrap().at(1), "Untitled Project");
+        assert_eq!(get(&a, "page").unwrap().at(0), "");
+        assert_eq!(get(&a, "done").unwrap().at(5), "");
+        assert!(get(&a, "ready").is_none());
+    }
+
+    #[test]
+    fn 命令に入れる文字を安全に書く() {
+        assert_eq!(lua("a\"b\\c\n"), "\"a\\\"b\\\\c\\010\"");
+        assert_eq!(lua("あ"), "\"\\227\\129\\130\"");
+        assert_eq!(place(Path::new("\\\\?\\C:\\a b\\c.mov")), "C:/a b/c.mov");
+    }
+}

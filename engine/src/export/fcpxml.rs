@@ -1,0 +1,132 @@
+//! DaVinci Resolve 用のタイムライン（FCPXML 1.8）を書く係。
+//!
+//! 時刻の書き方は、DaVinci Resolve Studio 21.2.2 で書き出した動画の全コマを調べて決めた（docs/DAVINCI.md）。
+//! - マルチカムの頭は、収録の開始タイムコード
+//! - 角度の中の素材は、0から数えて置く（ここでもタイムコードを足すと二重になり、絵が固まる）
+//! - 素材のタイムコードがDaVinciの読みと違うと、読み込みが丸ごと失敗する
+use super::xml::{El, el, url};
+use crate::show::Show;
+use crate::media::Media;
+use crate::plan::Plan;
+use crate::timecode::{Rate, Sec};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+const DISSOLVE: &str = "FxPlug:4731E73A-8DAC-4113-9A30-AE85B1761265";
+
+struct Shelf<'a> {
+    media: &'a BTreeMap<PathBuf, Media>,
+    formats: Vec<((u32, u32), Rate)>,
+    assets: Vec<&'a Path>,
+    out: Vec<El>,
+}
+
+impl<'a> Shelf<'a> {
+    fn format(&mut self, size: (u32, u32), rate: Rate) -> String {
+        let key = (size, rate);
+        let i = self.formats.iter().position(|f| *f == key).unwrap_or_else(|| {
+            self.formats.push(key);
+            let id = format!("r{}", self.formats.len());
+            self.out.push(el("format").a("id", id).a("frameDuration", Sec::frames(1, rate)).a("width", size.0).a("height", size.1));
+            self.formats.len() - 1
+        });
+        format!("r{}", i + 1)
+    }
+
+    /// (番号, 頭の時刻, 素材)
+    fn asset(&mut self, path: &'a Path) -> (String, Sec, &'a Media) {
+        let m = &self.media[path];
+        let start = Sec::frames(m.start(), m.rate);
+        if let Some(i) = self.assets.iter().position(|p| *p == path) {
+            return (format!("a{}", i + 1), start, m);
+        }
+        let format = self.format(m.size, m.rate);
+        self.assets.push(path);
+        let id = format!("a{}", self.assets.len());
+        let mut e = el("asset")
+            .a("id", &id)
+            .a("name", m.name())
+            .a("start", start)
+            .a("duration", Sec::frames(m.frames, m.rate))
+            .a("hasVideo", 1)
+            .a("hasAudio", u8::from(m.channels() > 0))
+            .a("format", format);
+        if m.channels() > 0 {
+            e = e.a("audioSources", 1).a("audioChannels", m.channels());
+        }
+        self.out.push(e.a("src", url(path, "file://", ":")));
+        (id, start, m)
+    }
+}
+
+fn form(drop: bool) -> &'static str {
+    if drop { "DF" } else { "NDF" }
+}
+
+pub fn write(show: &Show, plan: &Plan, name: &str) -> String {
+    let rate = show.clock.rate;
+    let at = |k: i64| Sec::frames(k, rate);
+    let t0 = at(show.origin);
+    let drop = form(show.clock.drop);
+    let mut shelf = Shelf { media: &plan.media, formats: vec![], assets: vec![], out: vec![] };
+    let base = shelf.format(show.size(), rate);
+
+    let mut cam = el("multicam").a("format", &base).a("tcStart", t0).a("tcFormat", drop);
+    for (num, angle) in &plan.angles {
+        let mut lane = el("mc-angle").a("name", &angle.name).a("angleID", format!("angle{num}"));
+        let mut now = 0;
+        for p in &angle.pieces {
+            if p.start > now {
+                lane = lane.c(el("gap").a("name", "Gap").a("offset", at(now)).a("start", "0s").a("duration", at(p.start - now)));
+            }
+            let (id, s0, m) = shelf.asset(&p.path);
+            let (start, long) = (s0 + Sec::frames(p.src, m.rate), at(p.end - p.start));
+            let video = el("video").a("ref", id).a("offset", start).a("duration", long).a("start", start);
+            let format = shelf.format(m.size, m.rate);
+            lane = lane.c(el("clip").a("name", m.name()).a("offset", at(p.start)).a("duration", long).a("start", start).a("format", format).a("tcFormat", form(m.drop())).c(video));
+            now = p.end;
+        }
+        cam = cam.c(lane);
+    }
+
+    // 本番の音（収録の本線）。最初のカットにぶら下げる
+    let mut sound = vec![];
+    for p in plan.angles.get(&plan.program).into_iter().flat_map(|a| &a.pieces) {
+        let (id, s0, m) = shelf.asset(&p.path);
+        if m.channels() == 0 {
+            continue;
+        }
+        let long = at(p.end - p.start);
+        let inner = el("audio").a("ref", id).a("offset", s0).a("start", s0).a("duration", long).a("role", "dialogue");
+        sound.push(el("clip").a("name", "Program Audio").a("lane", "-1").a("offset", t0 + at(p.start)).a("start", s0).a("duration", long).a("tcFormat", drop).c(inner));
+    }
+    let mut spine = el("spine");
+    for c in &plan.cuts {
+        let long = at(c.end - c.start);
+        let Some(num) = c.angle else {
+            spine = spine.c(el("gap").a("name", "Gap").a("offset", t0 + at(c.start)).a("start", "0s").a("duration", long));
+            continue;
+        };
+        if c.mix > 0 {
+            let fx = el("filter-video").a("ref", "fx1").a("name", "Cross Dissolve");
+            spine = spine.c(el("transition").a("name", "Cross Dissolve").a("offset", t0 + at(c.mix_at)).a("duration", at(c.mix)).c(fx));
+        }
+        let clip = el("mc-clip")
+            .a("name", &plan.angles[&num].name)
+            .a("ref", "mc1")
+            .a("offset", t0 + at(c.start))
+            .a("start", t0 + at(c.start))
+            .a("duration", long)
+            .a("srcEnable", "video")
+            .c(el("mc-source").a("angleID", format!("angle{num}")).a("srcEnable", "video"));
+        spine = spine.c(clip.all(std::mem::take(&mut sound)));
+    }
+
+    let seq = el("sequence").a("format", &base).a("duration", at(show.total)).a("tcStart", t0).a("tcFormat", drop).a("audioLayout", "stereo").a("audioRate", "48k").c(spine);
+    let project = el("project").a("name", name).c(seq);
+    let resources = el("resources")
+        .all(shelf.out)
+        .c(el("effect").a("id", "fx1").a("name", "Cross Dissolve").a("uid", DISSOLVE))
+        .c(el("media").a("id", "mc1").a("name", format!("{name} Multicam")).c(cam));
+    el("fcpxml").a("version", "1.8").c(resources).c(el("library").c(el("event").a("name", "matchback").c(project))).page()
+}
