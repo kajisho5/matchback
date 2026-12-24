@@ -12,6 +12,7 @@ ISO収録と元素材を読み込むと、フレーム単位で同期したマ�
 
 <p align="center">
   <a href="https://github.com/kajisho5/matchback/releases/latest"><b>ダウンロード</b></a> ·
+  <a href="https://kajisho5.github.io/matchback/">ホームページ</a> ·
   <a href="#使い方">使い方</a> ·
   <a href="#困ったとき">困ったとき</a> ·
   <a href="README.en.md">English</a>

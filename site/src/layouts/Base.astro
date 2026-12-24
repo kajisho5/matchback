@@ -1,0 +1,70 @@
+---
+import type { Lang } from "../words";
+import "../styles.css";
+
+interface Props {
+  lang: Lang;
+  title: string;
+  description: string;
+  /** 日本語と英語の両方があるページだけ、お互いのアドレスを書く */
+  pair?: boolean;
+  noindex?: boolean;
+}
+const { lang, title, description, pair = false, noindex = false } = Astro.props;
+const home = new URL("/matchback/", Astro.site);
+const at = { ja: home.href, en: new URL("en/", home).href };
+const share = new URL(`share-${lang}.png`, home).href;
+const app = {
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  name: "matchback",
+  description,
+  url: at[lang],
+  image: share,
+  applicationCategory: "MultimediaApplication",
+  operatingSystem: "macOS 13, Windows 10, Windows 11",
+  downloadUrl: "https://github.com/kajisho5/matchback/releases/latest",
+  license: "https://opensource.org/license/mit",
+  offers: { "@type": "Offer", price: "0", priceCurrency: "JPY" },
+};
+---
+
+<!doctype html>
+<html lang={lang}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta name="theme-color" content="#080809" />
+    {noindex && <meta name="robots" content="noindex" />}
+    {
+      pair && (
+        <>
+          <link rel="canonical" href={at[lang]} />
+          <link rel="alternate" hreflang="ja" href={at.ja} />
+          <link rel="alternate" hreflang="en" href={at.en} />
+          <link rel="alternate" hreflang="x-default" href={at.en} />
+          <meta property="og:type" content="website" />
+          <meta property="og:site_name" content="matchback" />
+          <meta property="og:title" content={title} />
+          <meta property="og:description" content={description} />
+          <meta property="og:url" content={at[lang]} />
+          <meta property="og:locale" content={lang === "ja" ? "ja_JP" : "en_US"} />
+          <meta property="og:image" content={share} />
+          <meta property="og:image:width" content="1200" />
+          <meta property="og:image:height" content="630" />
+          <meta name="twitter:card" content="summary_large_image" />
+          <script is:inline type="application/ld+json" set:html={JSON.stringify(app)} />
+        </>
+      )
+    }
+    <link rel="icon" href="/matchback/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/matchback/apple-touch-icon.png" />
+    {lang === "ja" && <link rel="preload" href="/matchback/fonts/jp-700.woff2" as="font" type="font/woff2" crossorigin />}
+    <link rel="preload" href="/matchback/fonts/inter-700.woff2" as="font" type="font/woff2" crossorigin />
+  </head>
+  <body>
+    <slot />
+  </body>
+</html>

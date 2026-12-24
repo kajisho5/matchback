@@ -1,0 +1,30 @@
+---
+import { Picture } from "astro:assets";
+interface Props { title: string; text: string; alt: string; image: ImageMetadata; /** iPhoneの幅で、画像のどちら側を大きく見せるか */ side?: "left" | "right"; }
+const { title, text, alt, image, side = "left" } = Astro.props;
+---
+
+<section class="wrap">
+  <h2>{title.split(/(?<=、)/).map((part) => <span>{part}</span>)}</h2>
+  <p>{text}</p>
+  <div class:list={["shot", side]}>
+    <Picture src={image} alt={alt} widths={[960, 1440, 2160]} sizes="(max-width: 760px) 190vw, 1136px" formats={["webp"]} quality={84} loading="lazy" />
+  </div>
+</section>
+
+<style>
+  section { padding-bottom: 128px; }
+  h2 { font-size: 40px; }
+  h2 span { display: inline-block; }
+  p { margin-top: 12px; font-size: 18px; color: var(--soft); }
+  .shot { margin-top: 36px; border-radius: 10px; overflow: hidden; }
+  .shot :global(img) { width: 100%; }
+  @media (max-width: 760px) {
+    section { padding-bottom: 80px; }
+    h2 { font-size: 27px; }
+    p { font-size: 16px; }
+    .shot { margin-top: 24px; border-radius: 8px; }
+    .shot :global(img) { width: 190%; max-width: none; }
+    .right :global(img) { margin-left: -90%; }
+  }
+</style>

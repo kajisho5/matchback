@@ -19,6 +19,7 @@
 - `tests/ui/` 画面に見えている物を、全部押す試験。はみ出しも日本語と英語で見る
 - `installer/` Windowsのインストールの画面の絵と、dmgの窓。絵は `brand/make.py` が書く
 - `tests/app/` できたアプリを開いて、合わせさせる試験と、自動アップデートの試験
+- `site/` ホームページ（Astro）。決まりは `site/README.md`
 - `tools/` FFmpegづくり、ライセンスの一覧、配布
 
 ## 動かす

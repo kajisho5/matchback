@@ -1,0 +1,20 @@
+@font-face { font-family: Inter; src: url("/matchback/fonts/inter-500.woff2") format("woff2"); font-weight: 500; font-display: swap; }
+@font-face { font-family: Inter; src: url("/matchback/fonts/inter-700.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+@font-face { font-family: "MB JP"; src: url("/matchback/fonts/jp-500.woff2") format("woff2"); font-weight: 500; font-display: swap; }
+@font-face { font-family: "MB JP"; src: url("/matchback/fonts/jp-700.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+
+/* 黄色は、次にやること（ダウンロード）だけに使う */
+:root { color-scheme: dark; --ground: #080809; --raise: #1e1e22; --line: #2a2a2f; --ink: #ededf0; --soft: #c4c4cc; --quiet: #a5a5ae; --next: #ffd400; }
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { background: var(--ground); color: var(--ink); font: 500 17px/1.8 Inter, "MB JP", "Hiragino Sans", "Noto Sans JP", sans-serif; overflow-x: clip; }
+html[lang="en"] body { line-height: 1.6; }
+img { display: block; max-width: 100%; height: auto; }
+a { color: inherit; }
+h1, h2, h3 { font-weight: 700; line-height: 1.35; }
+html[lang="en"] :is(h1, h2, h3) { line-height: 1.2; letter-spacing: -0.015em; }
+html[lang="en"] :is(p, dd) { text-wrap: pretty; }
+:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+.wrap { max-width: 1200px; margin: 0 auto; padding: 0 32px; }
+@media (max-width: 760px) { body { font-size: 16px; } .wrap { padding: 0 20px; } }

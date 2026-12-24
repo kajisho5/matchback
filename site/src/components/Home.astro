@@ -1,0 +1,71 @@
+---
+import Base from "../layouts/Base.astro";
+import Compare from "./Compare.astro";
+import Download from "./Download.astro";
+import Step from "./Step.astro";
+import Questions from "./Questions.astro";
+import dropJa from "../images/drop-ja.jpg";
+import dropEn from "../images/drop-en.jpg";
+import syncedJa from "../images/synced-ja.jpg";
+import syncedEn from "../images/synced-en.jpg";
+import davinci from "../images/davinci.jpg";
+import timeline from "../images/davinci-timeline.jpg";
+import { REPO, en, ja, type Lang } from "../words";
+
+const { lang } = Astro.props as { lang: Lang };
+const words = { ja, en }[lang];
+// DaVinciの画面は日本語で撮った物しか無いので、英語のページには、言葉の写らないタイムラインの部分だけを使う
+const images = { ja: [dropJa, syncedJa, davinci], en: [dropEn, syncedEn, timeline] }[lang];
+const other = lang === "ja" ? { lang: "en", href: "/matchback/en/" } : { lang: "ja", href: "/matchback/" };
+---
+
+<Base lang={lang} title={words.title} description={words.description} pair>
+  <header>
+    <img src="/matchback/logo.svg" alt="matchback" width="189" height="34" />
+    <nav>
+      <a href={other.href} lang={other.lang} hreflang={other.lang}>{words.other}</a>
+      <a href={REPO}>GitHub</a>
+    </nav>
+  </header>
+  <main>
+    <Compare words={words} />
+    <div class="wrap lead">
+      <div>
+        <h1>{words.headline.map((line) => <span class="line">{line.map((part) => <><span>{part}</span>{lang === "en" && " "}</>)}</span>)}</h1>
+        <p>{words.lead}</p>
+      </div>
+      <Download words={words} />
+    </div>
+    {words.steps.map((step, i) => <Step {...step} image={images[i]!} side={i === 2 && lang === "ja" ? "right" : "left"} />)}
+    <Questions words={words} />
+  </main>
+  <footer class="wrap">
+    <p><a href={REPO}>GitHub</a><a href={`${REPO}/issues`}>{words.report}</a><a href={other.href} lang={other.lang} hreflang={other.lang}>{words.other}</a></p>
+    <p>{words.notice}</p>
+  </footer>
+</Base>
+
+<style>
+  header { position: absolute; z-index: 3; inset: 0 0 auto; display: flex; justify-content: space-between; align-items: center; padding: 16px 32px; pointer-events: none; }
+  nav { display: flex; gap: 8px; margin-right: -12px; pointer-events: auto; }
+  nav a { display: flex; align-items: center; min-height: 44px; padding: 0 12px; font-weight: 700; font-size: 16px; text-decoration: none; }
+  nav a:hover, footer a:hover { text-decoration: underline; }
+  .lead { display: grid; grid-template-columns: 1.25fr 1fr; gap: 64px; align-items: start; padding-top: 56px; padding-bottom: 120px; }
+  h1 { font-size: clamp(34px, 4.4vw, 46px); }
+  h1 span { display: inline-block; }
+  h1 .line { display: block; }
+  .lead p { max-width: 34em; margin-top: 20px; font-size: 18px; color: var(--soft); }
+  footer { margin-top: 128px; padding-top: 32px; padding-bottom: 56px; font-size: 14px; color: var(--quiet); }
+  footer::before { content: ""; display: block; margin-bottom: 24px; border-top: 1px solid var(--line); }
+  footer a { display: inline-block; padding: 8px 0; margin-right: 24px; color: var(--ink); }
+  @media (max-width: 760px) {
+    header { padding: 8px 20px; }
+    header img { width: 144px; height: auto; }
+    nav { gap: 0; }
+    nav a { padding: 0 9px; font-size: 15px; }
+    .lead { grid-template-columns: minmax(0, 1fr); gap: 32px; padding-top: 32px; padding-bottom: 80px; }
+    h1 { font-size: 31px; }
+    .lead p { margin-top: 16px; font-size: 16px; }
+    footer { margin-top: 80px; }
+  }
+</style>
