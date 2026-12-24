@@ -113,6 +113,8 @@ pub enum Trouble {
     Send(Problem),
     Export(String),
     Update(String),
+    /// 新しいバージョンは無い。いまのバージョンの番号
+    Newest(String),
 }
 
 #[derive(Clone, Debug, Default, Serialize)]

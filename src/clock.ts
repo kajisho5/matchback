@@ -49,6 +49,13 @@ export class Clock {
   }
 }
 
+/** 打ち込まれた時刻が、本番の頭（origin）から何コマ目か。日付をまたぐ収録では、近いほうの日と読む */
+export function typed(clock: Clock, origin: number, text: string): number | null {
+  const n = clock.frame(text);
+  const half = clock.day / 2;
+  return n === null ? null : ((((n - origin + half) % clock.day) + clock.day) % clock.day) - half;
+}
+
 /** 長さを、読みやすい言葉にする */
 export function length(seconds: number): string {
   const s = Math.max(0, seconds);

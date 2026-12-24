@@ -19,12 +19,12 @@ const RIGHT: Row[] = [
 ];
 
 /** 何も入っていないときの画面。どのフォルダを入れるかを、中身の見本で示す */
-export function Start({ over, held }: { over: boolean; held: number }) {
+export function Start({ over, held, pick }: { over: boolean; held: number; pick: () => void }) {
   return (
     <>
       <div className="grid min-h-0 flex-1 grid-cols-2 gap-1.5">
-        <Drop tab="スイッチャーの収録" act head="いちばん外側のフォルダをドロップ" hint="スイッチャーが作ったままの形で入れてください。" rows={LEFT} foot="いまは、ATEMのISO収録に対応しています。" />
-        <Drop tab="カメラの元素材" act={over || held > 0} head={held ? `${held}本を預かりました` : "全カメラぶんをまとめてドロップ"} hint={held ? "スイッチャーの収録を入れると、合わせ始めます。足りないカメラがあれば、続けてドロップできます。" : "名前はそのままで大丈夫です。カメラは自動で見分けます。"} rows={RIGHT} />
+        <Drop tab="スイッチャーの収録" act head="いちばん外側のフォルダをドロップ" hint="スイッチャーが作ったままの形で入れてください。" rows={LEFT} foot="いまは、ATEMのISO収録に対応しています。" pick={pick} />
+        <Drop tab="カメラの元素材" act={over || held > 0} head={held ? `${held}本を預かりました` : "全カメラぶんをまとめてドロップ"} hint={held ? "スイッチャーの収録を入れると、合わせ始めます。足りないカメラがあれば、続けてドロップできます。" : "名前はそのままで大丈夫です。カメラは自動で見分けます。"} rows={RIGHT} pick={pick} />
       </div>
       <Ghost />
     </>
@@ -62,31 +62,32 @@ function Ghost() {
   );
 }
 
-function Drop({ tab, act, head, hint, rows, foot }: { tab: string; act: boolean; head: string; hint: string; rows: Row[]; foot?: string }) {
+/** 落とす所。押しても、フォルダを選べる */
+function Drop({ tab, act, head, hint, rows, foot, pick }: { tab: string; act: boolean; head: string; hint: string; rows: Row[]; foot?: string; pick: () => void }) {
   return (
     <section className={`frame ${act ? "act" : ""}`} aria-label={tab}>
       <div className="tabs">
         <div className="tab">{tab}</div>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center">
-        <div className="w-[376px]">
-          <h2 className="text-[20px] leading-7 font-semibold">{head}</h2>
-          <p className="mt-1 mb-5 leading-5 text-sub">{hint}</p>
-          <div className="overflow-hidden rounded-[7px] bg-bar py-1" aria-label="中身の見本">
+      <button type="button" className="flex min-h-0 flex-1 flex-col items-center justify-center text-left hover:bg-hover" title="押すと、フォルダを選べます" onClick={pick}>
+        <span className="block w-[376px]">
+          <span className="block text-[20px] leading-7 font-semibold">{head}</span>
+          <span className="mt-1 mb-5 block leading-5 text-sub">{hint}</span>
+          <span className="block overflow-hidden rounded-[7px] bg-bar py-1">
             {rows.map(([icon, deep, name, note, kind, color]) => (
-              <div key={name} className={`flex h-7 items-center gap-2 pr-3 ${kind === "drop" ? "chosen" : ""} ${kind ? "font-medium" : "text-sub"}`} style={{ paddingLeft: 12 + 24 * deep }}>
+              <span key={name} className={`flex h-7 items-center gap-2 pr-3 ${kind === "drop" ? "chosen" : ""} ${kind ? "font-medium" : "text-sub"}`} style={{ paddingLeft: 12 + 24 * deep }}>
                 <span className={`inline-flex ${color ?? "text-sub"}`}>
                   <Icon n={icon} />
                 </span>
                 {name}
                 <span className="ml-auto text-[12px] font-normal text-sub">{note}</span>
-              </div>
+              </span>
             ))}
-          </div>
+          </span>
           {/* 左右の見出しの高さがそろうように、右にも同じ行を置く */}
-          <p className="hint mt-3 h-[18px]">{foot}</p>
-        </div>
-      </div>
+          <span className="hint mt-3 block h-[18px]">{foot}</span>
+        </span>
+      </button>
     </section>
   );
 }

@@ -8,7 +8,7 @@ type Say = { title: string; body?: React.ReactNode; buttons: { label: string; go
 const RESOLVE_IMPORT = "DaVinciの「ファイル」メニューから「読み込み」＞「タイムライン」と進んで、そのファイルを選びます。";
 
 /** 送れなかった理由と、直し方 */
-function sending(p: SendProblem, act: (a: Act) => void, close: () => void): Say {
+function sending(p: SendProblem, act: (a: Act) => void, close: () => void, open: (name: string) => void): Say {
   const again = { label: "もう一度送る", go: true, run: () => (close(), act("send")) };
   const file = { label: "ファイルに書き出す…", run: () => (close(), act("fcpxml")) };
   const shut = { label: "閉じる", run: close };
@@ -55,15 +55,11 @@ function sending(p: SendProblem, act: (a: Act) => void, close: () => void): Say 
         title: "DaVinciが開けない素材があります",
         body: (
           <>
-            <ul className="rounded-[7px] bg-bar px-4 py-2 leading-6">
-              {p.files.map((f) => (
-                <li key={f}>{f}</li>
-              ))}
-            </ul>
-            <p className="mt-3">この素材を外すと、そこは収録のままで送れます。</p>
+            <Names names={p.files} open={(n) => (close(), open(n))} />
+            <p className="mt-3">「この素材を使う」の印を外すと、そこは収録のままで送れます。</p>
           </>
         ),
-        buttons: [{ ...shut, go: true }],
+        buttons: [shut, { label: "その素材を選ぶ", go: true, run: () => (close(), open(p.files[0])) }],
       };
     default:
       return {
@@ -79,16 +75,32 @@ function sending(p: SendProblem, act: (a: Act) => void, close: () => void): Say 
   }
 }
 
+/** 素材の名前の一覧。押すと、窓を閉じてその素材を選ぶ */
+function Names({ names, open }: { names: string[]; open: (name: string) => void }) {
+  return (
+    <ul className="rounded-[7px] bg-bar px-2 py-2 leading-6">
+      {names.slice(0, 8).map((n) => (
+        <li key={n}>
+          <button type="button" className="tap w-full truncate px-2" title="この素材を選ぶ" onClick={() => open(n)}>
+            {n}
+          </button>
+        </li>
+      ))}
+      {names.length > 8 && <li className="px-2 text-sub">ほか{names.length - 8}本</li>}
+    </ul>
+  );
+}
+
 const Sep = () => <span className="mx-2 text-sub">›</span>;
 
-export function TroubleDialog({ trouble, act }: { trouble: Trouble; act: (a: Act) => void }) {
+export function TroubleDialog({ trouble, act, open = () => {} }: { trouble: Trouble; act: (a: Act) => void; open?: (name: string) => void }) {
   const close = api.closeTrouble;
   const say: Say =
     trouble.kind === "send"
-      ? sending(trouble.detail, act, close)
+      ? sending(trouble.detail, act, close, open)
       : {
-          title: { show: "スイッチャーの収録を読めませんでした", prepare: "合わせる準備ができませんでした", export: "書き出せませんでした", update: "新しいバージョンを入れられませんでした" }[trouble.kind],
-          body: <p>{trouble.kind === "update" ? `あとでもう一度試してください。いまのバージョンは、このまま使えます。（${trouble.detail}）` : trouble.detail}</p>,
+          title: { show: "スイッチャーの収録を読めませんでした", prepare: "合わせる準備ができませんでした", export: "書き出せませんでした", update: "新しいバージョンを入れられませんでした", newest: "いまのバージョンが、いちばん新しい物です" }[trouble.kind],
+          body: <p>{trouble.kind === "update" ? `あとでもう一度試してください。いまのバージョンは、このまま使えます。（${trouble.detail}）` : trouble.kind === "newest" ? `バージョン${trouble.detail}です。` : trouble.detail}</p>,
           buttons: trouble.kind === "show" ? [{ label: "閉じる", run: close }, { label: "フォルダを選ぶ…", go: true, run: () => (close(), act("pick")) }] : [{ label: "閉じる", go: true, run: close }],
         };
   return <Dialog say={say} close={close} />;
@@ -100,9 +112,9 @@ export function WroteDialog({ kind, path, close }: { kind: "premiere" | "fcpxml"
     title: "書き出しました",
     body: (
       <>
-        <p className="truncate font-mono text-[12px] text-sub" title={path}>
+        <button type="button" className="tap -mx-2 max-w-full truncate px-2 font-mono text-[12px] text-sub" title={`${path}\n押すと、このファイルの場所を開きます`} onClick={() => api.reveal(path)}>
           {path}
-        </p>
+        </button>
         <p className="mt-3">{kind === "premiere" ? "Premiereの「ファイル」メニューから「読み込み」を選んで、このファイルを開きます。マルチカムのシーケンスと、カメラを段に分けたシーケンスの2つが入っています。" : RESOLVE_IMPORT}</p>
         <p className="hint mt-3">素材のファイルは動かさないでください。動かすと、編集ソフトで素材が見つからなくなります。</p>
       </>
@@ -113,17 +125,10 @@ export function WroteDialog({ kind, path, close }: { kind: "premiere" | "fcpxml"
 }
 
 /** 決まっていない素材を残したまま送るとき */
-export function AnywayDialog({ names, close, send }: { names: string[]; close: () => void; send: () => void }) {
+export function AnywayDialog({ names, close, send, open }: { names: string[]; close: () => void; send: () => void; open: (name: string) => void }) {
   const say: Say = {
     title: "決まっていない素材は、スイッチャーの収録のままになります",
-    body: (
-      <ul className="rounded-[7px] bg-bar px-4 py-2 leading-6">
-        {names.slice(0, 8).map((n) => (
-          <li key={n}>{n}</li>
-        ))}
-        {names.length > 8 && <li className="text-sub">ほか{names.length - 8}本</li>}
-      </ul>
-    ),
+    body: <Names names={names} open={(n) => (close(), open(n))} />,
     buttons: [{ label: "やめる", run: close }, { label: "このまま送る", go: true, run: () => (close(), send()) }],
   };
   return <Dialog say={say} close={close} />;

@@ -13,7 +13,7 @@ export function NextLine({ next, view, act }: { next: Next; view: View; act: (a:
       </span>
       {next.part !== undefined && next.mark === "作業中" && <Meter part={next.part} />}
       {next.buttons.map((b) => (
-        <button key={b.act} type="button" className={`btn big ${b.go ? "go" : ""}`} disabled={b.off} onClick={() => act(b.act, next.file)}>
+        <button key={b.act} type="button" className={`btn big ${b.go ? "go" : ""}`} disabled={!!b.why} title={b.why} onClick={() => act(b.act, next.file)}>
           {b.label}
         </button>
       ))}
@@ -25,13 +25,13 @@ export function NextLine({ next, view, act }: { next: Next; view: View; act: (a:
           </span>
         ) : (
           u.version && (
-            <button type="button" className="btn big" onClick={api.installUpdate} title="入れ替えて開き直します。入れた素材と合わせた結果は、そのまま残ります。">
+            <button type="button" className="btn big" onClick={api.installUpdate} disabled={view.sending !== null} title={view.sending ? "DaVinciに送り終わると押せます" : "入れ替えて開き直します。入れた素材と合わせた結果は、そのまま残ります。"}>
               バージョン{u.version}に入れ替える
             </button>
           )
         )}
         {next.far.map((b) => (
-          <button key={b.label} type="button" className="btn big" disabled={b.off} onClick={() => act(b.act, next.file)}>
+          <button key={b.label} type="button" className="btn big" disabled={!!b.why} title={b.why} onClick={() => act(b.act, next.file)}>
             {b.label}
           </button>
         ))}

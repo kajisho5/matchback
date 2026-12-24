@@ -3,12 +3,14 @@ use crate::desk::{Shared, Trouble};
 use crate::keep::Reopen;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 use tauri::AppHandle;
 use tauri_plugin_updater::UpdaterExt;
 
 /// 公開しているファイルを1つ読むだけ。パソコンや素材のことは何も送らない。
-/// asked: 人が「確かめる」を押した。つながらなかったことも知らせる
-pub fn check(h: AppHandle, app: Arc<Shared>, asked: bool) {
+/// asked: 人が「確かめる」を押した。つながらないことも、もう新しいことも知らせる。
+/// 起動のときは、つながらなくても何も言わない。現場のパソコンはネットにつながっていないことが多い。
+pub fn check(h: AppHandle, app: Arc<Shared>, data: PathBuf, asked: bool) {
     // 作りかけのバージョンでは確かめない
     if cfg!(debug_assertions) && !asked {
         return;
@@ -18,11 +20,17 @@ pub fn check(h: AppHandle, app: Arc<Shared>, asked: bool) {
             Ok(u) => u.check().await,
             Err(e) => Err(e),
         };
+        let found = matches!(got, Ok(Some(_)));
         app.change(|d| match got {
-            Ok(u) => d.update.version = u.map(|u| u.version),
+            Ok(Some(new)) => d.update.version = Some(new.version),
+            Ok(None) if asked => d.trouble = Some(Trouble::Newest(h.package_info().version.to_string())),
             Err(e) if asked => d.trouble = Some(Trouble::Update(e.to_string())),
-            Err(_) => {}
+            _ => {}
         });
+        // 試験用。押されるのを待たずに入れ替える（tests/app/update.py）
+        if found && std::env::var_os("MATCHBACK_UPDATE_NOW").is_some() {
+            install(h, app, data);
+        }
     });
 }
 
@@ -44,6 +52,10 @@ pub fn install(h: AppHandle, app: Arc<Shared>, data: PathBuf) {
                     || {},
                 )
                 .await?;
+            // DaVinciに送っている途中なら、終わるまで待つ
+            while app.look().sending.is_some() {
+                std::thread::sleep(Duration::from_millis(200));
+            }
             let paths: Vec<PathBuf> = {
                 let d = app.look();
                 d.show.iter().map(|s| s.root.clone()).chain(d.files.iter().map(|f| f.path.clone())).collect()
@@ -51,6 +63,8 @@ pub fn install(h: AppHandle, app: Arc<Shared>, data: PathBuf) {
             if !paths.is_empty() {
                 Reopen(data.join("reopen.json")).write(&paths);
             }
+            #[cfg(windows)]
+            engine::tools::end_all();
             u.install(b)?;
             Ok::<bool, tauri_plugin_updater::Error>(true)
         }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { File, View } from "./api";
-import { next } from "./next";
+import { next, ready } from "./next";
 
 const show = { generation: 1, name: "架空公演", root: "/a", num: 60000, den: 1001, drop: true, origin: 0, total: 9000, width: 1920, height: 1080, cameras: [{ n: 1, name: "Camera 1" }], cuts: [0], shots: [1], notes: [] };
 const file = (id: number, state: File["state"], more: Partial<File> = {}): File => ({ id, name: `C${id}.MP4`, path: `/b/C${id}.MP4`, camera: 1, state, note: "", used: true, info: null, span: [0, 100], shift: 0, points: 5, worst: 0.2, drift: null, slips: [0, 0], overlap: 0, ...more });
@@ -23,7 +23,8 @@ describe("次は", () => {
   it("何本目かを数える", () => {
     const n = next(view({ files: [file(1, "matched"), file(2, "working"), file(3, "waiting"), file(4, "failed")], job: { file: 2, part: 0.5 } }), "open", null);
     expect(n.text).toBe("C2.MP4を合わせています。3本のうち2本目です。");
-    expect(n.far[0].off).toBe(true);
+    expect(n.far[0].why).toBe("全部合わせ終わると送れます");
+    expect(ready(n)).toBe(false);
   });
 
   it("決められない素材が残っていたら、送る前に決めてもらう", () => {
@@ -44,6 +45,7 @@ describe("次は", () => {
     const n = next(view({ files: [file(1, "matched")], davinci: d }), "open", null);
     expect(n.text).toBe("DaVinciで開いている「冬の公演 編集」に、このタイムラインを足します。");
     expect(n.buttons.map((b) => b.act)).toEqual(["send", "to-new"]);
+    expect(ready(n)).toBe(true);
     expect(next(view({ files: [file(1, "matched")], davinci: d }), "new", null).buttons.map((b) => b.act)).toEqual(["send", "to-open"]);
   });
 

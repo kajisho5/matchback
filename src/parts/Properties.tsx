@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { File, Lanes, Sel, View } from "../api";
 import { api } from "../api";
-import { Clock, fpsOf, length, rateLabel } from "../clock";
+import { Clock, fpsOf, length, rateLabel, typed } from "../clock";
 import { Icon, IconButton } from "../icons";
 
 /** 収録と違うフレームレートを、どう見せるか */
@@ -19,10 +19,10 @@ export function driftNote(d: number): string {
   return s < 0.01 ? "ほとんどずれない" : `1時間で${s < 0.1 ? s.toFixed(2) : s.toFixed(1)}秒${d > 0 ? "速い" : "遅い"}`;
 }
 
-export function Properties({ view, lanes, sel }: { view: View; lanes: Lanes; sel: Sel }) {
+export function Properties({ view, lanes, sel, act }: { view: View; lanes: Lanes; sel: Sel; act: boolean }) {
   const file = sel.kind === "file" ? view.files.find((f) => f.id === sel.id) : undefined;
   return (
-    <section className="frame" aria-label="プロパティ">
+    <section className={`frame ${act ? "act" : ""}`} data-panel="props" aria-label="プロパティ">
       <div className="tabs">
         <div className="tab">プロパティ</div>
       </div>
@@ -192,13 +192,9 @@ function Start({ f, clock, origin }: { f: File; clock: Clock; origin: number }) 
   }, [now]);
   const put = () => {
     if (text === now) return setWrong(false);
-    const n = clock.frame(text);
-    setWrong(n === null);
-    if (n !== null) {
-      // 日付をまたぐ収録では、本番に近いほうの日と読む
-      const half = clock.day / 2;
-      api.startAt(f.id, ((((n - origin + half) % clock.day) + clock.day) % clock.day) - half);
-    }
+    const at = typed(clock, origin, text);
+    setWrong(at === null);
+    if (at !== null) api.startAt(f.id, at);
   };
   return (
     <>

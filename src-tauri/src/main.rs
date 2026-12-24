@@ -32,7 +32,7 @@ pub struct Ctx {
     pub app: Arc<Shared>,
     player: Mutex<Option<player::Player>>,
     /// 控えを置く場所
-    data: PathBuf,
+    pub data: PathBuf,
     /// DaVinciへの命令を書く場所
     talk: PathBuf,
 }
@@ -355,17 +355,23 @@ fn stop_sending(c: Here) {
     c.app.look().send_stop.stop();
 }
 
-/// 編集ソフトで読み込むファイルを書く
+/// 編集ソフトで読み込むファイルを書く。書けなかったら、理由を知らせの窓に出す
 #[tauri::command]
-fn write(c: Here, kind: String, path: PathBuf) -> Result<(), String> {
+fn write(c: Here, kind: String, path: PathBuf) -> Result<(), ()> {
     let (show, plan) = {
         let d = c.app.look();
         (d.show.clone(), d.plan.clone())
     };
-    let (Some(show), Some(plan)) = (show, plan) else { return Err("まだ書き出せる物がありません。".into()) };
+    let (Some(show), Some(plan)) = (show, plan) else { return Err(()) };
     let name = format!("{} 元素材", show.name);
     let text = if kind == "premiere" { export::xmeml::write(&show, &plan, &name) } else { export::fcpxml::write(&show, &plan, &name) };
-    std::fs::write(&path, text).map_err(|e| format!("書き込めませんでした（{e}）"))
+    std::fs::write(&path, text).map_err(|e| c.app.change(|d| d.trouble = Some(Trouble::Export(format!("この場所には書き込めませんでした。別の場所を選んでください。（{e}）")))))
+}
+
+/// いま書き出せるか。Macのメニューの項目を、押せる・押せないに替える
+#[tauri::command]
+fn writable(handle: AppHandle, on: bool) {
+    menu::writable(&handle, on);
 }
 
 #[tauri::command]
@@ -443,12 +449,12 @@ fn main() {
             if !first.is_empty() {
                 take_in(&ctx, first);
             }
-            update::check(h, shared.clone(), false);
+            update::check(h, shared.clone(), data, false);
             a.manage(ctx);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            view, lanes, wave, pair, play, playing, halt, put, remove, relocate, pause, resume, retry, use_file, set_camera, nudge, start_at, decide, look, send, stop_sending, write, close_trouble, reveal, install_update
+            view, lanes, wave, pair, play, playing, halt, put, remove, relocate, pause, resume, retry, use_file, set_camera, nudge, start_at, decide, look, send, stop_sending, write, writable, close_trouble, reveal, install_update
         ])
         .run(tauri::generate_context!())
         .expect("matchbackを起動できませんでした");

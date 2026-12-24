@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { File, Lanes, Sel, View } from "../api";
 import { api, thumbUrl } from "../api";
 import { Clock, length, rateLabel } from "../clock";
@@ -26,21 +27,55 @@ function when(f: File, clock: Clock, origin: number): { text: string; warn?: boo
   }
 }
 
-export function Sources({ view, lanes, sel, choose, pick }: { view: View; lanes: Lanes; sel: Sel; choose: (s: Sel) => void; pick: (folder: boolean) => void }) {
+type By = "name" | "camera" | "start";
+
+/** 見出しを押すたびに、小さい順、大きい順、入れた順と替わる */
+function sorted(files: File[], order: { by: By; down: boolean } | null): File[] {
+  if (!order) return files;
+  const n = (f: File) => (order.by === "camera" ? (f.camera ?? 999) : (f.span?.[0] ?? Number.MAX_SAFE_INTEGER));
+  const s = [...files].sort((a, b) => (order.by === "name" ? a.name.localeCompare(b.name, "ja", { numeric: true }) : n(a) - n(b)));
+  return order.down ? s.reverse() : s;
+}
+
+type Props = {
+  view: View;
+  lanes: Lanes;
+  sel: Sel;
+  act: boolean;
+  choose: (s: Sel) => void;
+  /** 素材を選んで、写っている所を見せる */
+  open: (id: number) => void;
+  /** モニターをその場所へ移す */
+  go: (k: number) => void;
+  pick: (folder: boolean) => void;
+};
+
+export function Sources({ view, lanes, sel, act, choose, open, go, pick }: Props) {
   const show = view.show!;
   const clock = new Clock(show, show.drop);
   const file = sel.kind === "file" ? view.files.find((f) => f.id === sel.id) : undefined;
+  const [order, setOrder] = useState<{ by: By; down: boolean } | null>(null);
+  const head = (by: By, text: string) => (
+    <button type="button" className="tap -mx-1 flex items-center gap-0.5 px-1" title={order?.by !== by ? `${text}の順に並べる` : order.down ? "入れた順に戻す" : "逆の順に並べる"} onClick={() => setOrder((o) => (o?.by !== by ? { by, down: false } : o.down ? null : { by, down: true }))}>
+      {text}
+      {order?.by === by && (
+        <span className={order.down ? "" : "rotate-180"}>
+          <Icon n="down" s={10} />
+        </span>
+      )}
+    </button>
+  );
   return (
-    <section className="frame" aria-label="素材">
+    <section className={`frame ${act ? "act" : ""}`} data-panel="sources" aria-label="素材">
       <div className="tabs">
         <div className="tab">素材</div>
       </div>
-      <Peek view={view} lanes={lanes} sel={sel} file={file} />
+      <Peek view={view} lanes={lanes} sel={sel} file={file} go={go} />
       <div className="row border-b border-line text-[12px] text-sub">
         <span />
-        <span>名前</span>
-        <span>カメラ</span>
-        <span>始まり</span>
+        {head("name", "名前")}
+        {head("camera", "カメラ")}
+        {head("start", "始まり")}
         <span />
       </div>
       <div className="scroll min-h-0 flex-1" role="listbox" aria-label="入れた素材">
@@ -53,14 +88,14 @@ export function Sources({ view, lanes, sel, choose, pick }: { view: View; lanes:
           <span>{clock.tc(show.origin).slice(0, 8)}</span>
           <span />
         </button>
-        {view.files.map((f) => {
+        {sorted(view.files, order).map((f) => {
           const w = when(f, clock, show.origin);
           const on = sel.kind === "file" && sel.id === f.id;
           const ok = f.used && (f.state === "matched" || f.state === "hand");
           const tone = w.warn ? "text-warn" : ok ? "text-original" : f.state === "working" ? "text-text" : "text-sub";
           const mark = f.used ? sign[f.state] : undefined;
           return (
-            <button key={f.id} type="button" role="option" aria-selected={on} title={f.note ? `${f.name}\n${f.note}` : f.path} className={`row pick ${on ? "chosen" : ""} ${ok || w.warn || f.state === "working" ? "" : "text-sub"}`} onClick={() => choose({ kind: "file", id: f.id })}>
+            <button key={f.id} type="button" role="option" aria-selected={on} title={f.note ? `${f.name}\n${f.note}` : f.path} className={`row pick ${on ? "chosen" : ""} ${ok || w.warn || f.state === "working" ? "" : "text-sub"}`} onClick={() => open(f.id)}>
               <span className={tone}>
                 <Icon n="video" />
               </span>
@@ -72,24 +107,24 @@ export function Sources({ view, lanes, sel, choose, pick }: { view: View; lanes:
           );
         })}
         {view.files.length === 0 && (
-          <div className="px-5 py-6 text-center">
-            <p className="font-semibold">カメラの元素材をここにドロップ</p>
-            <p className="hint mt-1">全カメラぶんをまとめて入れられます。名前はそのままで大丈夫です。</p>
-          </div>
+          <button type="button" className="block w-full px-5 py-6 text-center hover:bg-hover" title="押すと、フォルダを選べます" onClick={() => pick(true)}>
+            <span className="block font-semibold">カメラの元素材をここにドロップ</span>
+            <span className="hint mt-1 block">全カメラぶんをまとめて入れられます。名前はそのままで大丈夫です。</span>
+          </button>
         )}
       </div>
       <div className="flex h-8 flex-none items-center gap-1 border-t border-line px-1.5">
         <IconButton n="add" s={16} label="動画を足す…" onClick={() => pick(false)} />
         <IconButton n="folder" s={16} label="フォルダを足す…" onClick={() => pick(true)} />
         <span className="flex-1" />
-        <IconButton n="trash" s={16} label="一覧から外す（ファイルは消えません）" className="text-sub" disabled={!file} onClick={() => file && api.remove(file.id)} />
+        <IconButton n="trash" s={16} label="一覧から外す（ファイルは消えません）" why="外す素材を、先に一覧で選びます" className="text-sub" disabled={!file} onClick={() => file && api.remove(file.id)} />
       </div>
     </section>
   );
 }
 
 /** 選んでいる物の、小さい絵と素性 */
-function Peek({ view, lanes, sel, file }: { view: View; lanes: Lanes; sel: Sel; file?: File }) {
+function Peek({ view, lanes, sel, file, go }: { view: View; lanes: Lanes; sel: Sel; file?: File; go: (k: number) => void }) {
   const show = view.show!;
   let [cam, at] = [0, Math.floor(show.total / 2)];
   let lines = ["スイッチャーの収録", `カメラ${show.cameras.length}台、${show.width}×${show.height} ${rateLabel(show)}`, length((show.total * show.den) / show.num)];
@@ -103,16 +138,25 @@ function Peek({ view, lanes, sel, file }: { view: View; lanes: Lanes; sel: Sel; 
     const mine = lanes.cameras[sel.n]?.filter((b) => b.fill === "original") ?? [];
     lines = [`${sel.n}カメ`, show.cameras.find((c) => c.n === sel.n)?.name ?? "", mine.length ? "" : "元素材が入っていません"];
   }
-  return (
-    <div className="flex h-20 flex-none gap-3 border-b border-line p-2">
-      <span className="block h-[63px] w-28 flex-none bg-black">{cam >= 0 && at >= 0 && at < show.total && <img key={`${cam}-${at}`} src={thumbUrl(cam, at, 126, false)} alt="" className="block h-[63px] w-28" />}</span>
-      <div className="min-w-0 leading-[18px]">
-        <b className="block truncate font-semibold" title={lines[0]}>
-          {lines[0]}
-        </b>
+  const seen = cam >= 0 && at >= 0 && at < show.total;
+  const body = (
+    <>
+      <span className="block h-[63px] w-28 flex-none bg-black">{seen && <img key={`${cam}-${at}`} src={thumbUrl(cam, at, 126, false)} alt="" draggable={false} className="block h-[63px] w-28" />}</span>
+      <span className="min-w-0 leading-[18px]">
+        <b className="block truncate font-semibold">{lines[0]}</b>
         <span className="block truncate">{lines[1]}</span>
         <span className="block truncate">{lines[2]}</span>
-      </div>
+      </span>
+    </>
+  );
+  const look = "flex h-20 w-full flex-none gap-3 border-b border-line p-2 text-left";
+  return seen ? (
+    <button type="button" className={`${look} hover:bg-hover`} title={`${lines[0]}\n押すと、この場面をモニターに出します`} onClick={() => go(at)}>
+      {body}
+    </button>
+  ) : (
+    <div data-says className={look} title={lines[0]}>
+      {body}
     </div>
   );
 }

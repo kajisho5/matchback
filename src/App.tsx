@@ -5,14 +5,14 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type File, type Lanes, type Pair, type Sel, type Show, type To, type View, api, useLanes, useView, useWave } from "./api";
 import { fpsOf } from "./clock";
-import { type Act, next, settled, usable } from "./next";
+import { type Act, next, ready, settled, usable } from "./next";
 import { AnywayDialog, TroubleDialog, WroteDialog } from "./parts/Dialogs";
 import { Monitor } from "./parts/Monitor";
 import { NextLine } from "./parts/NextLine";
 import { Properties } from "./parts/Properties";
 import { Sources } from "./parts/Sources";
 import { Start } from "./parts/Start";
-import { StatusBar } from "./parts/StatusBar";
+import { QuietBar, StatusBar } from "./parts/StatusBar";
 import { Timeline } from "./parts/Timeline";
 
 const MAC = navigator.userAgent.includes("Mac");
@@ -56,11 +56,12 @@ export function App() {
 function Empty({ view, over }: { view: View; over: boolean }) {
   const act = (a: Act) => a === "pick" && void pick(true);
   useMenu({ folder: () => void pick(true) });
+  useEffect(() => api.writable(false), []);
   return (
     <>
       <NextLine next={next(view, "open", null)} view={view} act={act} />
-      <Start over={over} held={view.held} />
-      <StatusBar view={view} lanes={{ rev: 0, cameras: {}, air: [] }} />
+      <Start over={over} held={view.held} pick={() => void pick(true)} />
+      <QuietBar />
       {view.trouble && <TroubleDialog trouble={view.trouble} act={act} />}
     </>
   );
@@ -107,6 +108,9 @@ function Bench({ view, show, lanes, over }: { view: View; show: Show; lanes: Lan
   /** 再生中に場所を動かしたら増える。モニターは、その場所から再生し直す */
   const [cue, setCue] = useState(0);
   const [wipe, setWipe] = useState(true);
+  const [split, setSplit] = useState(0.5);
+  /** 最後に押したパネル。名前に黄色の線を付ける */
+  const [front, setFront] = useState("monitor");
   const [to, setTo] = useState<To>("open");
   const [anyway, setAnyway] = useState(false);
   const [wrote, setWrote] = useState<{ kind: "premiere" | "fcpxml"; path: string } | null>(null);
@@ -121,6 +125,27 @@ function Bench({ view, show, lanes, over }: { view: View; show: Show; lanes: Lan
     setSel((o) => (JSON.stringify(o) === JSON.stringify(s) ? o : s));
   }, []);
 
+  const latest = useRef({ view, lanes, k });
+  latest.current = { view, lanes, k };
+  /** 素材を選ぶ。いまの場所に写っていなければ、写っている所へ移る */
+  const bring = useCallback(
+    (id: number) => {
+      setSel((o) => (o.kind === "file" && o.id === id ? o : { kind: "file", id }));
+      const now = latest.current;
+      const f = now.view.files.find((x) => x.id === id);
+      if (f?.span && (now.k < f.span[0] || now.k >= f.span[1])) jump(bestSpot(f, now.lanes, show));
+    },
+    [jump, show],
+  );
+  const openFile = (id: number) => {
+    follow.current = false;
+    bring(id);
+  };
+  const openName = (name: string) => {
+    const f = view.files.find((x) => x.name === name);
+    if (f) openFile(f.id);
+  };
+
   // 外した素材を選んだままにしない
   useEffect(() => {
     if (sel.kind === "file" && !view.files.some((f) => f.id === sel.id)) setSel({ kind: "air" });
@@ -130,8 +155,6 @@ function Bench({ view, show, lanes, over }: { view: View; show: Show; lanes: Lan
   const job = view.job?.file ?? null;
   const busy = view.job !== null || (!view.paused && view.files.some((f) => usable(f) && !settled(f) && f.state !== "undecided"));
   const was = useRef(false);
-  const latest = useRef({ view, lanes });
-  latest.current = { view, lanes };
   useEffect(() => {
     if (job !== null && follow.current) setSel({ kind: "file", id: job });
   }, [job]);
@@ -167,13 +190,16 @@ function Bench({ view, show, lanes, over }: { view: View; show: Show; lanes: Lan
 
   const chosen = sel.kind === "file" ? sel.id : null;
   const line = useMemo(() => next(view, to, chosen), [view, to, chosen]);
+  const writable = ready(line);
+  useEffect(() => api.writable(writable), [writable]);
 
   const write = async (kind: "premiere" | "fcpxml") => {
     const path = await save({ title: "書き出す場所", defaultPath: `${show.name} 元素材${kind === "premiere" ? "（Premiere）.xml" : ".fcpxml"}`, filters: [kind === "premiere" ? { name: "Premiere用のXML", extensions: ["xml"] } : { name: "DaVinci用のFCPXML", extensions: ["fcpxml"] }] });
     if (!path) return;
+    // 書けなかったときは、Rust側が理由を知らせの窓に出す
     await api.write(kind, path).then(
       () => setWrote({ kind, path }),
-      (e) => setWrote({ kind, path: String(e) }),
+      () => {},
     );
   };
   const send = () => {
@@ -213,8 +239,8 @@ function Bench({ view, show, lanes, over }: { view: View; show: Show; lanes: Lan
 
   // 決める相手が選ばれていないときに「この位置で決める」を押させない
   useEffect(() => {
-    if (line.mark === "次は" && line.file !== undefined && chosen === null && follow.current) setSel({ kind: "file", id: line.file });
-  }, [line.file, line.mark, chosen]);
+    if (line.mark === "次は" && line.file !== undefined && chosen === null && follow.current) bring(line.file);
+  }, [line.file, line.mark, chosen]); // eslint-disable-line
 
   const cut = (d: -1 | 1) => {
     const i = show.cuts.findLastIndex((c) => c <= k);
@@ -237,22 +263,27 @@ function Bench({ view, show, lanes, over }: { view: View; show: Show; lanes: Lan
 
   const upper = useRef<HTMLDivElement>(null);
   const columns = useColumns(upper, show.width / show.height);
+  const touch = (e: React.PointerEvent) => {
+    const p = (e.target as Element).closest<HTMLElement>("[data-panel]")?.dataset.panel;
+    if (p) setFront(p);
+  };
+  const seen = pair.right && !pair.right.live ? pair.right : null;
 
   return (
     <>
       <NextLine next={line} view={view} act={act} />
-      <div ref={upper} className={`grid min-h-0 flex-1 gap-1.5 rounded-[10px] ${over ? "outline outline-1 outline-active" : ""}`} style={{ gridTemplateColumns: columns }}>
-        <Sources view={view} lanes={lanes} sel={sel} choose={choose} pick={(folder) => void pick(folder)} />
-        <Monitor view={view} sel={sel} k={k} seek={seek} jump={jump} halt={halt} cut={cut} cue={cue} pair={pair} setPair={setPair} playing={playing} setPlaying={setPlaying} wipe={wipe} setWipe={setWipe} />
-        <Properties view={view} lanes={lanes} sel={sel} />
+      <div ref={upper} onPointerDownCapture={touch} className={`grid min-h-0 flex-1 gap-1.5 rounded-[10px] ${over ? "outline outline-1 outline-active" : ""}`} style={{ gridTemplateColumns: columns }}>
+        <Sources view={view} lanes={lanes} sel={sel} act={front === "sources"} choose={choose} open={openFile} go={jump} pick={(folder) => void pick(folder)} />
+        <Monitor view={view} sel={sel} k={k} seek={seek} jump={jump} halt={halt} cut={cut} cue={cue} pair={pair} setPair={setPair} playing={playing} setPlaying={setPlaying} wipe={wipe} setWipe={setWipe} split={split} setSplit={setSplit} act={front === "monitor"} choose={choose} open={openFile} find={() => file && jump(bestSpot(file, lanes, show))} />
+        <Properties view={view} lanes={lanes} sel={sel} act={front === "props"} />
       </div>
       {/* カメラが増えたら、窓の4割までタイムラインを高くする */}
-      <div className="flex flex-none flex-col [&>section]:flex-1" style={{ height: `min(${HEIGHT + 44 * show.cameras.length}px, 40.5vh)` }}>
-        <Timeline view={view} lanes={lanes} wave={wave} sel={sel} choose={choose} k={k} seek={halt} playing={playing} inside={pair.right && !pair.right.live ? pair.right.time : ""} />
+      <div onPointerDownCapture={touch} className="flex flex-none flex-col [&>section]:flex-1" style={{ height: `min(${HEIGHT + 44 * show.cameras.length}px, 40.5vh)` }}>
+        <Timeline view={view} lanes={lanes} wave={wave} sel={sel} choose={choose} k={k} seek={halt} playing={playing} act={front === "timeline"} inside={seen && { time: seen.time, press: () => openFile(Number(seen.key.slice(1))) }} />
       </div>
-      <StatusBar view={view} lanes={lanes} />
-      {view.trouble && <TroubleDialog trouble={view.trouble} act={act} />}
-      {anyway && <AnywayDialog names={view.files.filter((f) => f.used && f.state === "undecided").map((f) => f.name)} close={() => setAnyway(false)} send={send} />}
+      <StatusBar view={view} lanes={lanes} k={k} sel={sel} choose={choose} openFile={openFile} go={jump} />
+      {view.trouble && <TroubleDialog trouble={view.trouble} act={act} open={openName} />}
+      {anyway && <AnywayDialog names={view.files.filter((f) => f.used && f.state === "undecided").map((f) => f.name)} close={() => setAnyway(false)} send={send} open={openName} />}
       {wrote && <WroteDialog {...wrote} close={() => setWrote(null)} />}
     </>
   );

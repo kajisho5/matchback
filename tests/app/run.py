@@ -5,34 +5,12 @@
 
 素材は、アイコンに落としたときと同じように渡す。答えは、アプリの保存場所にできる控えを読む。
 """
-import json
-import os
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "show"))
-import world as w  # noqa: E402
-
-ID = "io.github.kajisho5.matchback"
-
-
-def data_dir() -> Path:
-    if sys.platform == "darwin":
-        return Path.home() / "Library/Application Support" / ID
-    if sys.platform == "win32":
-        return Path(os.environ["LOCALAPPDATA"]) / ID
-    return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / ID
-
-
-def answers():
-    for f in (data_dir() / "results").glob("*.json"):
-        try:
-            return {Path(p.replace("\\", "/")).name: e["found"] for p, e in json.loads(f.read_text(encoding="utf-8"))["files"].items()}
-        except (OSError, ValueError):
-            pass
-    return {}
+from common import NAMES, answers, picture, w
 
 
 def wrong(name, f):
@@ -53,22 +31,8 @@ def wrong(name, f):
     return f"{worst}コマずれている" if worst > 1 else None
 
 
-def picture(to: Path):
-    to.parent.mkdir(parents=True, exist_ok=True)
-    if sys.platform == "darwin":
-        subprocess.run(["screencapture", "-x", str(to)], check=False)
-    elif sys.platform == "win32":
-        code = ("Add-Type -AssemblyName System.Windows.Forms,System.Drawing;$b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds;"
-                "$i=New-Object System.Drawing.Bitmap $b.Width,$b.Height;$g=[System.Drawing.Graphics]::FromImage($i);"
-                f"$g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size);$i.Save('{to}')")
-        subprocess.run(["powershell", "-NoProfile", "-Command", code], check=False)
-    else:
-        subprocess.run(["import", "-window", "root", str(to)], check=False)
-
-
 def main():
     app, media, shots = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve()
-    names = {f[0] for c in w.CAMS.values() for f in c["files"]}
     t = time.time()
     p = subprocess.Popen([str(app), str(media / w.SHOW), str(media / "カメラ素材")])
     try:
@@ -78,12 +42,12 @@ def main():
             if p.poll() is not None:
                 sys.exit(f"アプリが途中で終わりました（{p.returncode}）")
             got = answers()
-            if names <= got.keys():
+            if NAMES <= got.keys():
                 break
             time.sleep(1)
         else:
             sys.exit(f"15分たっても終わりません。終わった素材：{sorted(answers())}")
-        print(f"{len(names)}本を合わせ終わるまで {time.time() - t:.0f}秒")
+        print(f"{len(NAMES)}本を合わせ終わるまで {time.time() - t:.0f}秒")
         time.sleep(6)
         picture(shots / "2_そろったとき.png")
     finally:
@@ -92,8 +56,8 @@ def main():
             p.wait(10)
         except subprocess.TimeoutExpired:
             p.kill()
-    bad = {n: x for n in sorted(names) if (x := wrong(n, answers()[n]))}
-    for n in sorted(names):
+    bad = {n: x for n in sorted(NAMES) if (x := wrong(n, answers()[n]))}
+    for n in sorted(NAMES):
         print("×" if n in bad else "○", n, bad.get(n, ""))
     sys.exit(1 if bad else 0)
 

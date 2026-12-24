@@ -30,9 +30,10 @@ export function Icon({ n, s = 16 }: { n: IconName; s?: number }) {
   return <svg viewBox="0 0 16 16" width={s} height={s} fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" dangerouslySetInnerHTML={{ __html: P[n] }} />;
 }
 
-export function IconButton({ n, label, s = 14, on, className = "", ...rest }: { n: IconName; label: string; s?: number; on?: boolean } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
+/** 絵だけのボタン。why は、押せないときの理由 */
+export function IconButton({ n, label, why, s = 14, on, className = "", ...rest }: { n: IconName; label: string; why?: string; s?: number; on?: boolean } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
-    <button type="button" className={`ic ${on ? "on" : ""} ${className}`} title={label} aria-label={label} aria-pressed={on} {...rest}>
+    <button type="button" className={`ic ${on ? "on" : ""} ${className}`} title={rest.disabled && why ? why : label} aria-label={label} aria-pressed={on} {...rest}>
       <Icon n={n} s={s} />
     </button>
   );

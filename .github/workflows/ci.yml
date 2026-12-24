@@ -26,6 +26,16 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
+      - name: 見えている物を全部押す
+        run: |
+          python3 -m venv /tmp/venv && /tmp/venv/bin/pip install -q playwright
+          /tmp/venv/bin/python tests/ui/press.py shots
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: shots-ui
+          path: shots
+          retention-days: 7
       - run: cargo test --locked -p matchback-engine
       - run: cargo clippy --locked -p matchback-engine --all-targets -- -D clippy::correctness -D clippy::suspicious -D clippy::perf
 
@@ -73,7 +83,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, target: universal-apple-darwin, bundles: app, app: target/universal-apple-darwin/release/bundle/macos/matchback.app/Contents/MacOS/matchback }
+          - { os: macos-26, target: universal-apple-darwin, bundles: app, app: target/universal-apple-darwin/release/bundle/macos/matchback.app/Contents/MacOS/matchback }
           - { os: windows-latest, target: x86_64-pc-windows-msvc, bundles: nsis, app: target/x86_64-pc-windows-msvc/release/matchback.exe }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -82,6 +92,9 @@ jobs:
         shell: bash
     env:
       PYTHONUTF8: "1"
+      # 外の人のPRには鍵が渡らないので、アップデートの試験だけを飛ばす
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -105,19 +118,35 @@ jobs:
       - run: npm ci
       - run: tools/sidecars.sh ${{ matrix.target }} ffmpeg
       - run: python3 tools/licenses.py src-tauri/resources/licenses.txt
-      - run: npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+      - run: npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --config "{\"bundle\":{\"createUpdaterArtifacts\":$([ -n "$TAURI_SIGNING_PRIVATE_KEY" ] && echo true || echo false)}}"
       - name: 開いて、合わせさせる
         run: python3 tests/app/run.py "${{ matrix.app }}" media shots
+      - name: まとめる
+        run: |
+          mkdir -p built
+          if [ "${{ runner.os }}" = macOS ]; then
+            cd target/universal-apple-darwin/release/bundle/macos
+            ls -la matchback.app/Contents/Resources
+            ditto -c -k --keepParent matchback.app "$OLDPWD/built/matchback.app.zip"
+            [ -z "$TAURI_SIGNING_PRIVATE_KEY" ] || cp matchback.app.tar.gz* "$OLDPWD/built/"
+          else
+            cp target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe* built/
+          fi
+          ls -la "${OLDPWD:-.}/built"
+      # 古いバージョンのアプリを作り、手元に用意した新しいバージョンへ、自分で入れ替わらせる
+      - name: 自動アップデートを試す
+        if: env.TAURI_SIGNING_PRIVATE_KEY != ''
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --config tests/app/old.json
+          if [ "${{ runner.os }}" = macOS ]; then old=target/universal-apple-darwin/release/bundle/macos/matchback.app new=built/matchback.app.tar.gz
+          else old=target/x86_64-pc-windows-msvc/release/bundle/nsis/matchback_0.0.1_x64-setup.exe new=built/matchback_${version}_x64-setup.exe; fi
+          python3 tests/app/update.py "$old" "$new" "$version" media shots
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: shots-${{ runner.os }}
           path: shots
-      - name: まとめる
-        run: |
-          mkdir -p built
-          if [ "${{ runner.os }}" = macOS ]; then ditto -c -k --keepParent target/universal-apple-darwin/release/bundle/macos/matchback.app built/matchback.app.zip; else cp target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe built/; fi
-          ls -la built
       - uses: actions/upload-artifact@v7
         with:
           name: app-${{ runner.os }}

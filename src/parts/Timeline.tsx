@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Fill, Lanes, Sel, Show, View } from "../api";
 import { thumbUrl } from "../api";
-import { Clock, fpsOf } from "../clock";
+import { Clock, fpsOf, typed } from "../clock";
 import { IconButton } from "../icons";
+import { Typed } from "./Typed";
 
 const HEAD = 184;
 const RULER = 28;
@@ -54,9 +55,9 @@ function after(l: [number, unknown][], frame: number): number {
   return a;
 }
 
-type Props = { view: View; lanes: Lanes; wave: Uint8Array; sel: Sel; choose: (s: Sel) => void; k: number; seek: (k: number) => void; playing: boolean; inside: string };
+type Props = { view: View; lanes: Lanes; wave: Uint8Array; sel: Sel; choose: (s: Sel) => void; k: number; seek: (k: number) => void; playing: boolean; act: boolean; inside: { time: string; press: () => void } | null };
 
-export function Timeline({ view, lanes, wave, sel, choose, k, seek, playing, inside }: Props) {
+export function Timeline({ view, lanes, wave, sel, choose, k, seek, playing, act, inside }: Props) {
   const show = view.show!;
   const fps = fpsOf(show);
   const clock = useMemo(() => new Clock(show, show.drop), [show.num, show.den, show.drop]);
@@ -287,24 +288,37 @@ export function Timeline({ view, lanes, wave, sel, choose, k, seek, playing, ins
   const mark = (on: boolean) => (on ? "chosen" : "hover:bg-hover");
 
   return (
-    <section className="frame" aria-label="タイムライン">
+    <section className={`frame ${act ? "act" : ""}`} data-panel="timeline" aria-label="タイムライン">
       <div className="tabs">
         <div className="tab">
           <span className="truncate">{show.name}</span>
         </div>
         <div className="flex items-center gap-1 pr-2 text-sub">
-          <IconButton n="out" s={16} label="縮める（−）" disabled={zoom <= 1} onClick={() => zoomTo(zoom / 1.6, Math.max(0, Math.min(w, x)))} />
-          <IconButton n="zin" s={16} label="広げる（＋）" disabled={zoom >= max} onClick={() => zoomTo(zoom * 1.6, Math.max(0, Math.min(w, x)))} />
+          <IconButton n="out" s={16} label="縮める（−）" why="いま、全体が見えています" disabled={zoom <= 1} onClick={() => zoomTo(zoom / 1.6, Math.max(0, Math.min(w, x)))} />
+          <IconButton n="zin" s={16} label="広げる（＋）" why="これより細かくは広げられません" disabled={zoom >= max} onClick={() => zoomTo(zoom * 1.6, Math.max(0, Math.min(w, x)))} />
         </div>
       </div>
       <div ref={box} className="scroll relative min-h-0 flex-1 overflow-x-hidden">
         <div className="relative" style={{ height: tall }}>
           <div className="absolute top-0 left-0 border-r border-line" style={{ width: HEAD }}>
-            <div className="flex items-center gap-2.5 border-b border-line bg-bar px-2 font-mono text-[11px]" style={{ height: RULER }}>
-              <span>{clock.tc(show.origin + k)}</span>
-              <span className="text-sub" title="いま見ている元素材の中の時刻">
-                {inside}
-              </span>
+            <div className="flex items-center gap-1 border-b border-line bg-bar px-1 font-mono text-[11px]" style={{ height: RULER }}>
+              <Typed
+                show={clock.tc(show.origin + k)}
+                value={clock.tc(show.origin + k)}
+                width={83}
+                label="再生位置の時刻"
+                hint="時刻を打ち込んで移れます"
+                put={(s) => {
+                  const at = typed(clock, show.origin, s);
+                  if (at !== null) seek(at);
+                  return at !== null;
+                }}
+              />
+              {inside && (
+                <button type="button" className="tap px-1 text-sub" title="いま見ている元素材の中の時刻。押すと、その素材を選びます" onClick={inside.press}>
+                  {inside.time}
+                </button>
+              )}
             </div>
             <button type="button" className={`flex w-full flex-col justify-center border-b border-line px-2 text-left ${mark(sel.kind === "air")}`} style={{ height: AIR }} onClick={() => choose({ kind: "air" })}>
               <b className="leading-4 font-semibold">本線</b>
@@ -343,28 +357,36 @@ export function Timeline({ view, lanes, wave, sel, choose, k, seek, playing, ins
         </div>
       </div>
       {zoom > 1 && (
-        <div className="relative h-2 flex-none bg-bar" style={{ marginLeft: HEAD }}>
-          <Thumb wide={wide} w={w} x={x0} move={setLeft} />
-        </div>
+        <Slide wide={wide} w={w} x={x0} move={setLeft} />
       )}
     </section>
   );
 }
 
-/** 広げているときの、横の送り */
-function Thumb({ wide, w, x, move }: { wide: number; w: number; x: number; move: (x: number) => void }) {
-  const from = useRef<[number, number] | null>(null);
+/** 広げているときの、横の送り。棒をつかむか、棒の外を押す */
+function Slide({ wide, w, x, move }: { wide: number; w: number; x: number; move: (x: number) => void }) {
+  const from = useRef<number | null>(null);
+  const long = Math.max(24, (w / wide) * w);
+  const at = (x / Math.max(1, wide - w)) * (w - long);
+  const to = (left: number) => move(Math.max(0, Math.min(1, left / Math.max(1, w - long))) * (wide - w));
   return (
-    <i
-      className="absolute top-0.5 h-1 rounded-full bg-strong hover:bg-active"
-      style={{ left: (x / wide) * w, width: Math.max(24, (w / wide) * w) }}
+    <div
+      className="group/slide relative h-3 flex-none bg-bar"
+      style={{ marginLeft: HEAD }}
       onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        const p = e.clientX - e.currentTarget.getBoundingClientRect().left;
         e.currentTarget.setPointerCapture(e.pointerId);
-        from.current = [e.clientX, x];
+        // 棒の外を押したら、棒の真ん中がそこへ来る
+        from.current = p >= at && p <= at + long ? p - at : long / 2;
+        to(p - from.current);
       }}
-      onPointerMove={(e) => from.current && move(Math.max(0, Math.min(wide - w, from.current[1] + ((e.clientX - from.current[0]) * wide) / w)))}
+      onPointerMove={(e) => from.current !== null && to(e.clientX - e.currentTarget.getBoundingClientRect().left - from.current)}
       onPointerUp={() => (from.current = null)}
-    />
+      onPointerCancel={() => (from.current = null)}
+    >
+      <i className="absolute top-1 h-1 rounded-full bg-strong group-hover/slide:bg-active" style={{ left: at, width: long }} />
+    </div>
   );
 }
 

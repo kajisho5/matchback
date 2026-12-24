@@ -145,6 +145,17 @@
     padding: 0 6px;
     font-size: 12px;
   }
+  /* 押せる言葉。ふだんは文字だけで、指すと地が付く */
+  .tap {
+    border-radius: 5px;
+    text-align: left;
+  }
+  .tap:hover {
+    background: var(--color-ctl);
+  }
+  .tap:active {
+    background: var(--color-ctl-lo);
+  }
   .frame {
     display: flex;
     min-width: 0;
@@ -268,6 +279,9 @@
     font-size: 12px;
     line-height: 18px;
     white-space: nowrap;
+  }
+  .plate:hover {
+    background: rgb(0 0 0 / 0.86);
   }
   .scroll {
     overflow-y: auto;

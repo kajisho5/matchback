@@ -16,7 +16,8 @@
 - `src-tauri/` アプリの本体。状態（`desk.rs`）、裏の仕事（`worker.rs`）、モニターの絵と音（`picture.rs`、`player.rs`）
 - `src/` 画面（React）。Rustから届いた状態を映して、押されたことを返すだけ
 - `tests/show/` 正解の分かっている架空の本番を作るスクリプトと、答え合わせ
-- `tests/app/` できたアプリを開いて、合わせさせる試験
+- `tests/ui/` 画面に見えている物を、全部押す試験
+- `tests/app/` できたアプリを開いて、合わせさせる試験と、自動アップデートの試験
 - `tools/` FFmpegづくり、ライセンスの一覧、配布
 
 ## 動かす
@@ -26,6 +27,7 @@ tools/ffmpeg/build.sh linux target/ffmpeg/out-linux && tools/sidecars.sh x86_64-
 npm ci && python3 tools/licenses.py src-tauri/resources/licenses.txt
 npx tauri dev          # アプリ
 cargo test && npm test # 計算と、「次は」の1行
+npm run build && python3 tests/ui/press.py # 見えている物を全部押す
 tests/show/build.sh    # 架空の本番を作る（10分ほど）
 cargo run --release -- "tests/show/work/media/TESTSHOW 1224" "tests/show/work/media/カメラ素材" --json answer.json && python3 tests/show/check_plan.py answer.json
 ```
@@ -37,6 +39,7 @@ cargo run --release -- "tests/show/work/media/TESTSHOW 1224" "tests/show/work/me
 - 合わせ方を変えたら、`tests/show` の答え合わせを通し、`src-tauri/src/keep.rs` の `LOGIC` を1つ増やす。
 - DaVinciの動きを推測で書かない。実機で確かめて `docs/DAVINCI.md` に足す。
 - 黄色は「選んでいる物」と「次にやること1つ」だけに使う。
+- 見えている物は、押せるようにする。押せないときは理由を出す（`docs/DESIGN.md` の「押せる物」）。
 - 画面に機種の名前を出さない（「スイッチャーの収録」と書く）。対応している機種は、最初の画面の1行だけに出す。
 - FFmpegにGPLの部品を入れない（`tools/ffmpeg/build.sh` が確かめる）。
 - 画面、ドキュメント、コメント、コミットは日本語。「版」ではなく「バージョン」と書く。

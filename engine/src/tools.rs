@@ -71,6 +71,53 @@ pub fn ffprobe() -> Command {
     c
 }
 
+/// 動かしたFFmpegを1つの組に入れる。アプリがどんな終わり方をしても、Windowsが組ごと終わらせる。
+/// 残っていると ffmpeg.exe を書き換えられず、アプリを新しいバージョンに入れ替えられない。
+#[cfg(windows)]
+mod group {
+    use std::os::windows::io::AsRawHandle;
+    use std::process::Child;
+    use std::sync::OnceLock;
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::System::JobObjects::*;
+
+    static JOB: OnceLock<usize> = OnceLock::new();
+
+    fn job() -> HANDLE {
+        *JOB.get_or_init(|| unsafe {
+            let j = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            let mut x: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            x.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            SetInformationJobObject(j, JobObjectExtendedLimitInformation, (&raw const x).cast(), size_of_val(&x) as u32);
+            j as usize
+        }) as HANDLE
+    }
+
+    pub fn add(c: &Child) {
+        unsafe { AssignProcessToJobObject(job(), c.as_raw_handle() as HANDLE) };
+    }
+
+    fn alive() -> u32 {
+        unsafe {
+            let mut x: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = std::mem::zeroed();
+            QueryInformationJobObject(job(), JobObjectBasicAccountingInformation, (&raw mut x).cast(), size_of_val(&x) as u32, std::ptr::null_mut());
+            x.ActiveProcesses
+        }
+    }
+
+    /// 動いているFFmpegを全部止めて、終わりきるのを待つ
+    pub fn end_all() {
+        let start = Instant::now();
+        while alive() > 0 && start.elapsed() < Duration::from_secs(5) {
+            unsafe { TerminateJobObject(job(), 1) };
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+#[cfg(windows)]
+pub use group::end_all;
+
 /// 動かしているプログラム。手放したら必ず止める。
 pub struct Running {
     child: Child,
@@ -83,6 +130,10 @@ impl Running {
         c.stdout(Stdio::piped()).stderr(Stdio::piped());
         let what = Path::new(c.get_program()).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let mut child = c.spawn().map_err(|e| Trouble::say(format!("{what}を動かせませんでした（{e}）")))?;
+        #[cfg(windows)]
+        if matches!(&*what, "ffmpeg" | "ffprobe") {
+            group::add(&child);
+        }
         let err = Arc::new(Mutex::new(String::new()));
         let (mut pipe, keep) = (child.stderr.take().unwrap(), err.clone());
         let reader = std::thread::spawn(move || {

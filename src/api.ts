@@ -60,7 +60,7 @@ export type SendProblem =
   | { why: "cannot_open"; files: string[] }
   | { why: "failed"; project: string; detail: string };
 
-export type Trouble = { kind: "show" | "prepare" | "export" | "update"; detail: string } | { kind: "send"; detail: SendProblem };
+export type Trouble = { kind: "show" | "prepare" | "export" | "update" | "newest"; detail: string } | { kind: "send"; detail: SendProblem };
 
 export type View = {
   rev: number;
@@ -145,6 +145,8 @@ export const api = {
   send: (to: To, expect: string | null) => say("send", { to, expect }),
   stopSending: () => say("stop_sending"),
   write: (kind: "premiere" | "fcpxml", path: string) => invoke<void>("write", { kind, path }),
+  /** いま書き出せるか。Macのメニューの項目を、押せる・押せないに替える */
+  writable: (on: boolean) => say("writable", { on }),
   closeTrouble: () => say("close_trouble"),
   reveal: (path: string) => say("reveal", { path }),
   installUpdate: () => say("install_update"),
