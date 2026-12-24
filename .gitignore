@@ -1,5 +1,7 @@
 /target
 /dist
+/site/dist
+/site/.astro
 node_modules
 /src-tauri/binaries/ff*
 /src-tauri/gen/schemas

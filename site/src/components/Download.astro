@@ -1,0 +1,22 @@
+---
+import { REPO, type Words } from "../words";
+const { words } = Astro.props as { words: Words };
+const latest = `${REPO}/releases/latest`;
+---
+
+<div>
+  <a class="mac" href={latest}>{words.mac}</a>
+  <a class="windows" href={latest}>{words.windows}</a>
+  <p>{words.systems}</p>
+  <p>{words.pick}</p>
+</div>
+
+<style>
+  a { display: flex; align-items: center; min-height: 68px; padding: 10px 24px; border-radius: 8px; font-weight: 700; font-size: 20px; line-height: 1.3; text-decoration: none; }
+  .mac { background: var(--next); color: #080809; }
+  .mac:hover { background: #ffe04a; }
+  .windows { margin-top: 12px; background: var(--raise); }
+  .windows:hover { background: #2c2c32; }
+  p { margin-top: 14px; font-size: 15px; line-height: 1.7; color: var(--quiet); }
+  p + p { margin-top: 4px; }
+</style>

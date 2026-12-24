@@ -1,0 +1,19 @@
+---
+import Base from "../layouts/Base.astro";
+import { en, ja } from "../words";
+---
+
+<Base lang="ja" title={ja.missing.title} description={ja.missing.title} noindex>
+  <main class="wrap">
+    <a href="/matchback/"><img src="/matchback/logo.svg" alt="matchback" width="189" height="34" /></a>
+    <h1>{ja.missing.title}</h1>
+    <p><a href="/matchback/">{ja.missing.back}</a></p>
+    <p lang="en">{en.missing.title}. <a href="/matchback/en/">{en.missing.back}</a></p>
+  </main>
+</Base>
+
+<style>
+  main { padding-top: 48px; }
+  h1 { margin: 72px 0 16px; font-size: 36px; }
+  p { margin-top: 12px; }
+</style>

@@ -1,0 +1,75 @@
+---
+/** 左がISO収録、右が元素材。境目を動かして見比べる */
+import { getImage } from "astro:assets";
+import iso from "../images/iso.jpg";
+import original from "../images/original.jpg";
+import type { Words } from "../words";
+const { words } = Astro.props as { words: Words };
+const make = async (src: ImageMetadata) => {
+  const [wide, narrow] = await Promise.all([getImage({ src, width: 1920, format: "webp", quality: 82 }), getImage({ src, width: 1280, format: "webp", quality: 80 })]);
+  return { wide: wide.src, narrow: narrow.src };
+};
+const [left, right] = await Promise.all([make(iso), make(original)]);
+---
+
+<div class="compare" data-compare>
+  <picture><source media="(max-width: 760px)" srcset={left.narrow} /><img src={left.wide} alt="" width="1920" height="1080" fetchpriority="high" /></picture>
+  <picture class="over"><source media="(max-width: 760px)" srcset={right.narrow} /><img src={right.wide} alt="" width="1920" height="1080" fetchpriority="high" /></picture>
+  <span class="tag left">{words.iso}</span>
+  <span class="tag right">{words.original}</span>
+  <input type="range" min="4" max="96" value="50" aria-label={words.compare} />
+  <i class="edge"><svg viewBox="0 0 56 56" aria-hidden="true"><path d="M22 19l-9 9 9 9M34 19l9 9-9 9" /></svg></i>
+</div>
+
+<style>
+  .compare { position: relative; height: clamp(440px, 71vh, 720px); overflow: hidden; --x: 50%; cursor: ew-resize; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+  picture { position: absolute; inset: 0; }
+  picture img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 42%; pointer-events: none; }
+  .over { clip-path: inset(0 0 0 var(--x)); }
+  .compare::after { content: ""; position: absolute; inset: 0 0 auto; height: 130px; background: linear-gradient(#080809cc, #08080900); pointer-events: none; }
+  .edge { position: absolute; inset: 0 auto 0 var(--x); width: 3px; margin-left: -1.5px; background: #fff; pointer-events: none; }
+  .edge svg { position: absolute; left: 50%; bottom: 36px; width: 56px; height: 56px; margin-left: -28px; border-radius: 50%; background: #fff; }
+  .edge path { fill: none; stroke: #080809; stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; }
+  .tag { position: absolute; bottom: 36px; padding: 9px 16px 10px; background: var(--ground); font-weight: 700; font-size: 18px; line-height: 1.2; }
+  .left { left: 32px; }
+  .right { right: 32px; }
+  /* 指とマウスは枠の全体で受ける。つまみはキーボードと読み上げのために残す */
+  input { position: absolute; inset: auto 0 0; width: 100%; height: 44px; opacity: 0; pointer-events: none; }
+  input:focus-visible ~ .edge svg { outline: 4px solid #1a6dff; outline-offset: 3px; }
+  @media (max-width: 760px) {
+    .compare { height: 440px; }
+    picture img { object-position: 46% 42%; }
+    .tag { bottom: 24px; font-size: 15px; }
+    .left { left: 20px; }
+    .right { right: 20px; }
+    .edge svg { bottom: 92px; }
+  }
+</style>
+
+<script>
+  for (const box of document.querySelectorAll<HTMLElement>("[data-compare]")) {
+    const range = box.querySelector("input")!;
+    const show = () => box.style.setProperty("--x", `${range.value}%`);
+    const follow = (e: PointerEvent) => {
+      const r = box.getBoundingClientRect();
+      range.value = String(((e.clientX - r.left) / r.width) * 100);
+      show();
+    };
+    range.step = "any";
+    range.addEventListener("input", show);
+    range.addEventListener("keydown", (e) => {
+      const by = { ArrowLeft: -2, ArrowDown: -2, ArrowRight: 2, ArrowUp: 2 }[e.key];
+      if (!by) return;
+      e.preventDefault();
+      range.value = String(Number(range.value) + by);
+      show();
+    });
+    box.addEventListener("pointerdown", (e) => {
+      if (e.button) return;
+      box.setPointerCapture(e.pointerId);
+      follow(e);
+    });
+    box.addEventListener("pointermove", (e) => box.hasPointerCapture(e.pointerId) && follow(e));
+    show();
+  }
+</script>

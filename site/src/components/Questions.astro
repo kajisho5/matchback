@@ -1,0 +1,22 @@
+---
+import type { Words } from "../words";
+const { words } = Astro.props as { words: Words };
+---
+
+<dl class="wrap">
+  {words.questions.map(({ q, a, link }) => (
+    <div>
+      <dt>{q}</dt>
+      <dd>{a}{link && <> <a href={link.href}>{link.text}</a></>}</dd>
+    </div>
+  ))}
+</dl>
+
+<style>
+  dl { display: grid; grid-template-columns: 1fr 1fr; gap: 56px 64px; }
+  div:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  dt { font-weight: 700; font-size: 22px; line-height: 1.4; }
+  dd { margin-top: 6px; color: var(--soft); }
+  a { color: var(--ink); white-space: nowrap; }
+  @media (max-width: 760px) { dl { grid-template-columns: minmax(0, 1fr); gap: 28px; } dt { font-size: 19px; } }
+</style>
