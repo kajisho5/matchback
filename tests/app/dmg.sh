@@ -12,12 +12,14 @@ python3 -m venv "$work/venv"
 ls -la "$work/matchback.dmg"
 osascript -e 'tell application "matchback" to quit' >/dev/null 2>&1 || true
 for look in Light Dark; do
-  if [ "$look" = Dark ]; then defaults write -g AppleInterfaceStyle Dark; else defaults delete -g AppleInterfaceStyle 2>/dev/null || true; fi
-  killall Finder || true
-  sleep 4
+  osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $([ "$look" = Dark ] && echo true || echo false)"
+  sleep 3
   hdiutil attach -nobrowse "$work/matchback.dmg" >/dev/null
   open /Volumes/matchback
   sleep 5
   screencapture -x "$shots/dmg_${look}.png"
   hdiutil detach /Volumes/matchback -force >/dev/null
 done
+osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false'
+# 同じ写真なら、画面の明るさが切り替わっていない
+if cmp -s "$shots/dmg_Light.png" "$shots/dmg_Dark.png"; then echo "暗い画面に切り替わらなかった" >&2; exit 1; fi

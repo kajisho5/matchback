@@ -10,8 +10,9 @@
 2. 合わせ終わったら、新しいバージョンがあると教える。古いアプリが自分で入れ替えて開き直す
 3. 控えを消しておくので、もう一度合わせ終われば、新しいアプリが素材を開き直したと分かる
 4. プロジェクトファイルをダブルクリックしたのと同じように開き、アプリが立ち上がって合わせ始めるかを見る
+5. Windowsでは、アンインストールして、ファイルが残らないかを見る
 
-Windowsでは、インストールの画面も1枚ずつ撮る。
+Windowsでは、インストールとアンインストールの画面も1枚ずつ撮る。
 """
 import json
 import os
@@ -55,13 +56,13 @@ def running():
     return {int(x) for x in out}
 
 
-def setup(exe, name, finish):
+def setup(exe, name, finish, *args):
     """インストールの画面を、「次へ」で進めながら1枚ずつ撮る。finish でなければ、最後まで進めずにやめる"""
     import ctypes
     from ctypes import wintypes
 
     user = ctypes.windll.user32
-    p = subprocess.Popen([str(exe)])
+    p = subprocess.Popen([str(exe), *args])
 
     def window():
         """いま出ている、このインストーラーの窓"""
@@ -199,3 +200,9 @@ keep_log(SHOTS / "5_log.txt")
 close()
 if not MAC:
     setup(NEW, "en", False)
+    # 消す。_?= を付けると、写しを作らずにその場で動くので、画面を追いかけられる（代わりに uninstall.exe 自身は残る）
+    setup(HOME / "uninstall.exe", "remove", True, f"_?={HOME}")
+    left = [f.name for f in HOME.iterdir() if f.name != "uninstall.exe"] if HOME.exists() else []
+    tied = subprocess.run(["reg", "query", r"HKCU\Software\Classes\.matchback", "/ve"], capture_output=True, text=True, errors="replace").stdout.strip()
+    print("アンインストールのあと 残ったファイル", left, "関連付け", tied or "なし")
+    assert not left, "アンインストールしたのに、ファイルが残っています"
