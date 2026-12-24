@@ -77,11 +77,11 @@ cp "$src" "$out/sources/"
 cat > "$out/README.txt" <<EOF
 matchback に同梱している ffmpeg と ffprobe
 
-FFmpeg $VERSION（https://ffmpeg.org）を、matchback の tools/ffmpeg/build.sh で作った物です。
+FFmpeg ${VERSION}（https://ffmpeg.org）を、matchback の tools/ffmpeg/build.sh で作った物です。
 GPL の部品は入れていないので、LGPL 2.1 以降で使えます（COPYING.LGPLv2.1）。
 作ったときのソースは、matchback の各リリースに付けています。
 
-設定（$target）:
+設定（${target}）:
   ${common[*]} ${extra[*]-}
 EOF
 ls -la "$out"
