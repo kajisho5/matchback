@@ -179,7 +179,10 @@ pub fn build(show: &Show, found: &[&Found]) -> Plan {
                 full.push(p);
             }
         }
-        plan.angles.insert(cam, Angle { name: c.name.clone(), pieces: full });
+        // ISO収録が無いと、素材の決まっていないカメラには映すものが無い
+        if !full.is_empty() {
+            plan.angles.insert(cam, Angle { name: c.name.clone(), pieces: full });
+        }
     }
     let pieces = show.program.iter().filter(|p| p.start < show.total).map(|p| Piece { start: p.start, end: p.end().min(show.total), path: p.media.path.clone(), src: 0, kind: Kind::Program }).collect();
     plan.angles.insert(plan.program, Angle { name: "PGM".into(), pieces });
@@ -190,7 +193,8 @@ pub fn build(show: &Show, found: &[&Found]) -> Plan {
             start: if i > 0 { s.start + s.mix / 2 } else { 0 },
             end: next.map_or(show.total, |n| n.start + n.mix / 2),
             angle: match s.source {
-                Source::Camera(c) => Some(c),
+                Source::Camera(c) if plan.angles.contains_key(&c) => Some(c),
+                Source::Camera(_) => Some(plan.program),
                 Source::Program(_) => Some(plan.program),
                 Source::Nothing => None,
             },

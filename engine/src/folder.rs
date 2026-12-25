@@ -58,10 +58,11 @@ pub fn videos(given: &[PathBuf], show: &Show) -> Vec<PathBuf> {
     let mut all = all(given);
     let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
     let root = real(&show.root);
+    let program: Vec<PathBuf> = show.program.iter().map(|p| real(&p.media.path)).collect();
     let mut seen: Vec<PathBuf> = vec![];
     all.retain(|p| {
         let r = real(p);
-        if from_switcher(&r, &root) || seen.contains(&r) {
+        if from_switcher(&r, &root) || program.contains(&r) || seen.contains(&r) {
             return false;
         }
         seen.push(r);

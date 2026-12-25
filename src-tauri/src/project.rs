@@ -1,15 +1,16 @@
 //! プロジェクトファイル（.matchback）。どの収録に、どの素材を、どう合わせたかだけを書く。映像は入れない。
-use crate::desk::{Desk, File, State};
+use crate::desk::{Cuts, Desk, File, State};
 use crate::keep::{self, Stamp};
 use engine::matching::Found;
 use engine::trouble::{Result, Trouble};
-use engine::{atem, media, show::Show, text};
+use engine::cuts::{self, Take};
+use engine::{atem, folder, media, pgm, show::Show, text};
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
 
 pub const EXT: &str = "matchback";
-/// 形式の番号。読めなくなる変更をしたら増やす
-const FORMAT: u32 = 1;
+/// 形式の番号。読めなくなる変更をしたら増やす。2 は、PGM収録だけのプロジェクト。ISO収録のプロジェクトは、0.1.0でも開けるように 1 のまま書く
+const FORMAT: u32 = 2;
 
 #[derive(Serialize, Deserialize)]
 struct Book {
@@ -19,6 +20,9 @@ struct Book {
     name: String,
     recording: Place,
     clips: Vec<Clip>,
+    /// 映像から見つけたカット。(始まり, 終わり, clips の何番目か)
+    #[serde(default)]
+    cuts: Vec<(i64, i64, Option<usize>)>,
 }
 
 /// 場所。別のパソコンやディスクに移しても見つかるように、プロジェクトファイルから見た場所も書く
@@ -73,12 +77,24 @@ pub fn save(d: &Desk, to: &Path) -> Result<()> {
         .iter()
         .map(|f| Clip { place: Place::new(base, &f.path), size: keep::stamp(&f.path).map(|s: Stamp| s.len), found: f.found.clone().filter(|_| f.state == State::Done), shift: f.shift, used: f.used })
         .collect();
-    let b = Book { matchback: FORMAT, version: env!("CARGO_PKG_VERSION").into(), name: show.name.clone(), recording: Place::new(base, &show.root), clips };
+    // 素材の置き方が変わっていて、まだ見つけ直していないカットは書かない
+    let key = cuts::key(&d.sure());
+    let of = |t: &Take| (t.start, t.end, t.path.as_ref().and_then(|p| d.files.iter().position(|f| &f.path == p)));
+    let cuts = d.cuts.iter().find(|c| c.key == key).map(|c| c.takes.iter().map(of).collect()).unwrap_or_default();
+    let b = Book { matchback: if show.bare() { 2 } else { 1 }, cuts, version: env!("CARGO_PKG_VERSION").into(), name: show.name.clone(), recording: Place::new(base, &show.root), clips };
     if keep::write(to, &b) { Ok(()) } else { Err(Trouble::Say(text!("この場所には保存できません。別の場所を選んでください。", "The project can't be saved here. Choose another location."))) }
 }
 
+/// 開いた後に、いまの素材の置き方で見つけたカットとして机に載せる
+pub fn put(d: &mut Desk, takes: Vec<Take>) {
+    if !takes.is_empty() {
+        d.cuts.push(Cuts { key: cuts::key(&d.sure()), takes });
+        d.rebuild();
+    }
+}
+
 /// 読んで、収録と、合わせた結果の付いた素材にする
-pub fn load(from: &Path) -> Result<(Show, Vec<File>)> {
+pub fn load(from: &Path) -> Result<(Show, Vec<File>, Vec<Take>)> {
     let bad = || Trouble::Say(text!("プロジェクトファイルを読み込めません。", "The project file can't be read."));
     let raw = std::fs::read(from).map_err(|_| bad())?;
     let v: serde_json::Value = serde_json::from_slice(&raw).map_err(|_| bad())?;
@@ -90,10 +106,14 @@ pub fn load(from: &Path) -> Result<(Show, Vec<File>)> {
     let root = b.recording.now(base);
     if !root.exists() {
         let p = b.recording.path.display();
+        if folder::is_video(&b.recording.path) {
+            return Err(Trouble::Say(text!("PGM収録が見つかりません：{p}", "The PGM recording can't be found: {p}")));
+        }
         return Err(Trouble::Say(text!("ISO収録のフォルダが見つかりません：{p}", "The ISO recording folder can't be found: {p}")));
     }
-    let show = atem::load(&root)?;
-    let files = b
+    let show = if root.is_file() && folder::is_video(&root) { pgm::load(&root)? } else { atem::load(&root)? };
+    let cuts = b.cuts;
+    let files: Vec<File> = b
         .clips
         .into_iter()
         .map(|c| {
@@ -115,7 +135,10 @@ pub fn load(from: &Path) -> Result<(Show, Vec<File>)> {
             f
         })
         .collect();
-    Ok((show, files))
+    // 1本でも合わせ直すなら、カットも見つけ直す
+    let whole = files.iter().all(|f| f.state == State::Done);
+    let takes = cuts.into_iter().filter(|_| whole).map(|(start, end, i)| Take { start, end, path: i.and_then(|i| files.get(i)).map(|f| f.path.clone()) }).collect();
+    Ok((show, files, takes))
 }
 
 #[cfg(test)]

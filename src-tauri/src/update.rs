@@ -1,5 +1,5 @@
 //! 新しいバージョンがあるかを見て、入れ替える。
-use crate::desk::{Shared, Trouble};
+use crate::desk::{Bring, Shared, Trouble};
 use crate::keep::Reopen;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -56,15 +56,19 @@ pub fn install(h: AppHandle, app: Arc<Shared>, data: PathBuf) {
             while app.look().sending.is_some() {
                 std::thread::sleep(Duration::from_millis(200));
             }
-            let paths: Vec<PathBuf> = {
+            let all = {
                 let d = app.look();
                 match &d.project {
-                    Some(p) => vec![p.clone()],
-                    None => d.show.iter().map(|s| s.root.clone()).chain(d.files.iter().map(|f| f.path.clone())).collect(),
+                    Some(p) => Bring { program: None, paths: vec![p.clone()] },
+                    None => {
+                        let root = d.show.as_ref().map(|s| s.root.clone());
+                        let files = d.files.iter().map(|f| f.path.clone());
+                        if d.show.as_ref().is_some_and(|s| s.bare()) { Bring { program: root, paths: files.collect() } } else { Bring { program: None, paths: root.into_iter().chain(files).collect() } }
+                    }
                 }
             };
-            if !paths.is_empty() {
-                Reopen(data.join("reopen.json")).write(&paths);
+            if all != Bring::default() {
+                Reopen(data.join("reopen.json")).write(&all);
             }
             #[cfg(windows)]
             engine::tools::end_all();

@@ -2,6 +2,7 @@
 //!
 //! 流れ: 音で当たり → 絵でカメラを見分ける → 絵で1フレーム単位 → 何か所も測ってクロックのずれまで求める。
 //! 自信が持てないものは「決められない」のまま返す。黙って決めない。
+use crate::cuts::{Air, Shelf, first_seen};
 use crate::show::Show;
 use crate::media::{self, Album, Media, PIC, PIX, SR};
 use crate::mp4;
@@ -13,7 +14,7 @@ use crate::trouble::Result;
 use crate::words::Text;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// 1か所を見くらべる長さ（フレーム）
@@ -108,6 +109,10 @@ pub struct Matcher<'a> {
     motion: BTreeMap<u32, Vec<f32>>,
     /// どのカメラもよく動いている所。見分けるときに使い回す
     marks: Vec<i64>,
+    /// ISO収録が無いとき。PGM収録の全編を、とても小さい絵にした物
+    pub air: Option<Air>,
+    /// 元素材から読んだ、とても小さい絵の控え
+    pub shelf: Shelf,
 }
 
 /// 分かれた収録の音を、本番の時刻に並べて聞く
@@ -137,8 +142,13 @@ impl<'a> Matcher<'a> {
         let fps = show.fps();
         let mut wave = Wave::default();
         // PGMが無ければ、カメラの映像に入っている音（ATEMはPGMの音声を入れている）を使う
-        let parts: Vec<(Media, i64)> = if show.program.is_empty() { &show.cameras.values().next().unwrap().iso } else { &show.program }.iter().map(|p| (p.media.clone(), p.start)).collect();
-        let program = hear(&parts, fps, stop, &mut wave, tell)?;
+        let parts: Vec<(Media, i64)> = if show.program.is_empty() { &show.cameras.values().next().expect("ISO収録がある").iso } else { &show.program }.iter().map(|p| (p.media.clone(), p.start)).collect();
+        // PGM収録だけのときは、映像も全編を見ておく。音を聞くのと並べて進める
+        let (program, air) = std::thread::scope(|s| -> Result<_> {
+            let seen = show.bare().then(|| s.spawn(|| Air::watch(show, stop)));
+            let program = hear(&parts, fps, stop, &mut wave, tell)?;
+            Ok((program, seen.map(|h| h.join().unwrap()).transpose()?))
+        })?;
         let motion: BTreeMap<u32, Vec<f32>> = show
             .cameras
             .iter()
@@ -163,7 +173,7 @@ impl<'a> Matcher<'a> {
         }
         let every = (show.total as f64 / fps / 10.0).ceil().max(1.0) as usize;
         let marks = lively(&both, LOOK as usize, every).into_iter().map(|k| k as i64).collect();
-        Ok(Matcher { show, fps, stop: stop.clone(), album: Album::default(), program, wave, inputs: OnceLock::new(), motion, marks })
+        Ok(Matcher { show, fps, stop: stop.clone(), album: Album::default(), program, wave, inputs: OnceLock::new(), motion, marks, air, shelf: Shelf::default() })
     }
 
     /// 音で当たりを付ける。候補を良い順に返す。
@@ -246,17 +256,19 @@ impl<'a> Matcher<'a> {
 
     /// 本番の k フレーム目から1秒ほどを、元素材の「lag ± reach」秒で探す
     fn look(&self, m: &Media, cam: u32, k: i64, lag: f64, reach: f64) -> Result<Option<Hit>> {
-        let Some((p, i)) = self.show.iso_at(cam, k) else { return Ok(None) };
+        let Some((p, i)) = (if self.air.is_some() { self.show.air_at(k) } else { self.show.iso_at(cam, k) }) else { return Ok(None) };
         if i + LOOK > p.media.frames {
             return Ok(None);
         }
-        let iso = self.album.pictures(&p.media, i, LOOK, &self.stop)?;
+        let held = self.air.as_ref().and_then(|a| a.strip(k, LOOK));
+        let read = if held.is_none() { self.album.pictures(&p.media, i, LOOK, &self.stop)? } else { Arc::default() };
+        let iso = held.unwrap_or(&read);
         let (at, fo) = (k as f64 / self.fps, m.moments());
         let first = ((at + lag - reach) * fo).floor() as i64 - 1;
         let need = ((LOOK as f64 / self.fps + 2.0 * reach) * fo).ceil() as i64 + 3;
         let lo = first.max(0);
         let pic = self.album.moments(m, lo, need - (lo - first), &self.stop)?;
-        Ok(compare(&iso, at, self.fps, Strip { pic: &pic, first: lo, fps: fo }, lag, reach))
+        Ok(compare(iso, at, self.fps, Strip { pic: &pic, first: lo, fps: fo }, lag, reach))
     }
 
     /// どのカメラか。同じ区間を全カメラのISOと見くらべ、ひとつだけ飛び抜けて一致するものを選ぶ。
@@ -312,7 +324,7 @@ impl<'a> Matcher<'a> {
         // 短い素材でも、手本が3つは入る間隔で選ぶ
         let n = (3.0 * self.show.total as f64 / self.fps / m.seconds.max(1.0)).ceil().clamp(6.0, 60.0) as usize;
         let span = (K as f64 * step as f64 / fo * self.fps).ceil() as i64 + 1;
-        let jobs: Vec<(u32, i64)> = self
+        let mut jobs: Vec<(u32, i64)> = self
             .show
             .cameras
             .iter()
@@ -326,10 +338,25 @@ impl<'a> Matcher<'a> {
                 spots.map(|k| (c, k)).collect::<Vec<_>>()
             })
             .collect();
+        if let Some(air) = &self.air {
+            let mut spots = air.spots(0, self.show.total, span);
+            // この素材に似た絵が1枚でもある所だけを探す。カメラを据え置いていれば、映っていない所をまとめて外せる
+            if let Some(keys) = &*self.shelf.keys(m, &self.stop)? {
+                let step = keys.at.len().div_ceil(200);
+                let near: Vec<i64> = spots.iter().copied().filter(|k| (0..keys.at.len()).step_by(step).any(|i| air.like(k + span / 2, keys.pic(i)))).collect();
+                if near.len() >= 8 {
+                    spots = near;
+                }
+            }
+            spread(&mut spots);
+            jobs = spots.into_iter().take(40).map(|k| (0, k)).collect();
+        }
         let done = AtomicUsize::new(0);
         let votes = share(&jobs, |&(c, k)| -> Result<Option<(u32, f64, f64, f64)>> {
-            let Some((p, i)) = self.show.iso_at(c, k) else { return Ok(None) };
-            let iso = self.album.pictures(&p.media, i, span, &self.stop)?;
+            let Some((p, i)) = (if self.air.is_some() { self.show.air_at(k) } else { self.show.iso_at(c, k) }) else { return Ok(None) };
+            let held = self.air.as_ref().and_then(|a| a.strip(k, span));
+            let read = if held.is_none() { self.album.pictures(&p.media, i, span, &self.stop)? } else { Arc::default() };
+            let iso = held.unwrap_or(&read);
             done.fetch_add(1, Ordering::Relaxed);
             // 元素材を読んだのと同じ間隔で、ISOからも抜き出す
             let want: Vec<u8> = (0..K).filter_map(|j| iso.chunks_exact(PIX).nth((j as f64 * step as f64 / fo * self.fps + 0.5) as usize)).flatten().copied().collect();
@@ -353,8 +380,95 @@ impl<'a> Matcher<'a> {
             .max_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))))
     }
 
+    /// PGM収録だけのとき。その素材がPGMに出ている所を探して、1フレーム単位の位置を集める。
+    ///
+    /// 出ているかどうかは、まずカットの真ん中の1枚で見当を付け、1秒ほどの動きが重なるかで確かめる。
+    fn on_air(&self, air: &Air, m: &Media, lag: f64, reach: f64) -> Result<Vec<Hit>> {
+        const ENOUGH: usize = 14;
+        let (a, b) = self.covered(m, lag);
+        let probe = Found { lag, ..Found::new(m.clone()) };
+        let keys = self.shelf.keys(m, &self.stop)?;
+        // キーフレームがPGMの同じ時刻の絵と似ているかを、先に全部見ておく
+        let seen: Vec<(i64, bool)> = keys.as_ref().as_ref().map_or(vec![], |keys| {
+            let ks = keys.at.iter().map(|&j| first_seen(&probe, j, self.fps)).enumerate();
+            ks.filter(|(_, k)| (0..self.show.total).contains(k)).map(|(i, k)| (k, air.like(k, keys.pic(i)))).collect()
+        });
+        let near = |k: i64| -> Option<bool> {
+            let (lo, hi) = air.part_of(k);
+            let (lo, hi) = (lo.max(k - LOOK), hi.min(k + 2 * LOOK));
+            let some = &seen[seen.partition_point(|s| s.0 < lo)..seen.partition_point(|s| s.0 < hi)];
+            (!some.is_empty()).then(|| some.iter().any(|s| s.1))
+        };
+        let spots: Vec<(i64, Option<bool>)> = air.spots(a, b, LOOK).into_iter().map(|k| (k, near(k))).filter(|s| s.1 != Some(false)).collect();
+        // よく動く所から順に、時間が偏らないように選ぶ
+        let mut order: Vec<Vec<(i64, Option<bool>)>> = vec![vec![]; 8];
+        for s in spots {
+            order[(((s.0 - a) * 8 / (b - a).max(1)) as usize).min(7)].push(s);
+        }
+        for v in &mut order {
+            v.sort_by(|x, y| air.lively(y.0, LOOK).total_cmp(&air.lively(x.0, LOOK)));
+        }
+        let most = order.iter().map(Vec::len).max().unwrap_or(0);
+        let mut spots: Vec<(i64, Option<bool>)> = (0..most).flat_map(|i| order.iter().filter_map(move |v| v.get(i).copied()).collect::<Vec<_>>()).collect();
+        if !seen.is_empty() {
+            spots.truncate(48);
+        }
+        let mut hits: Vec<Hit> = vec![];
+        for some in spots.chunks(if seen.is_empty() { 24 } else { 8 }) {
+            let got = share(some, |&(k, on)| -> Result<Option<Hit>> {
+                if on.is_none() {
+                    let mid = k + LOOK / 2;
+                    let i = ((mid as f64 / self.fps + lag) * m.rate.fps()) as i64;
+                    if !air.like(mid, &halve(&self.album.pictures(m, i, 1, &self.stop)?, PIC.0)) {
+                        return Ok(None);
+                    }
+                }
+                self.look(m, 0, k, lag, reach)
+            });
+            hits.extend(got.into_iter().collect::<Result<Vec<_>>>()?.into_iter().flatten().filter(|h| h.motion > 0.5 && if h.clear() { h.score > 0.5 } else { h.score > 0.85 && h.margin() > 0.002 }));
+            if hits.iter().filter(|h| h.clear()).count() >= ENOUGH || hits.len() >= 2 * ENOUGH {
+                break;
+            }
+        }
+        let clear: Vec<Hit> = hits.iter().filter(|h| h.clear()).copied().collect();
+        Ok(if clear.len() >= 3 { clear } else { hits })
+    }
+
+    /// PGM収録だけのときの、1本の合わせ方。カメラの番号は、まだ決めない
+    fn place_bare(&self, air: &Air, m: &Media, tell: &dyn Fn(f32)) -> Result<Found> {
+        let mut f = Found::new(m.clone());
+        let lags = self.listen(m, &|x| tell(x * 0.5))?;
+        if let Some(best) = lags.first() {
+            f.lag = best.0;
+        }
+        for (n, &(lag, _)) in lags.iter().enumerate() {
+            let hits = self.on_air(air, m, lag, 0.45)?;
+            // 音のずれが大きいと、探す幅の端に当たる。同じ所を3か所以上が指していれば、本物とみなす
+            if agree(&hits) {
+                (f.lag, f.hits) = (lag, hits);
+                tell(1.0);
+                return Ok(f);
+            }
+            tell(0.5 + 0.2 * (n + 1) as f32 / lags.len() as f32);
+        }
+        // 音でははっきり決まったのに映像が見つからないなら、PGMに出ていない素材。全編を探し直しても見つからない
+        if lags.first().is_none_or(|l| l.1 < 14.0) {
+            if let Some((_, _, _, lag)) = self.scan(m, &|x| tell(0.7 + x * 0.2))?.filter(|g| g.1 > 0.6) {
+                let hits = self.on_air(air, m, lag, 0.3)?;
+                if !hits.is_empty() {
+                    (f.lag, f.hits, f.how) = (lag, hits, How::Picture);
+                }
+            }
+        }
+        tell(1.0);
+        Ok(f)
+    }
+
     /// 決めたカメラのISOと何か所も見くらべて、1フレーム単位の位置を集める
     fn measure(&self, m: &Media, cam: u32, lag: f64) -> Result<Vec<Hit>> {
+        if let Some(air) = &self.air {
+            return self.on_air(air, m, lag, 0.3);
+        }
         let (a, b) = self.covered(m, lag);
         let look = |wanted: usize| -> Result<Vec<Hit>> {
             let hits = share(&self.spots(cam, a, b, wanted), |&k| self.look(m, cam, k, lag, 0.3));
@@ -374,6 +488,9 @@ impl<'a> Matcher<'a> {
 
     /// 1本を合わせる。最後の仕上げは、同じカメラの素材をまとめて settle で行う。
     pub fn place(&self, m: &Media, tell: &dyn Fn(f32)) -> Result<Found> {
+        if let Some(air) = &self.air {
+            return self.place_bare(air, m, tell);
+        }
         let mut f = Found::new(m.clone());
         let lags = self.listen(m, &|x| tell(x * 0.5))?;
         if let Some(best) = lags.first() {
@@ -399,6 +516,19 @@ impl<'a> Matcher<'a> {
     pub fn check(&self, m: &Media, cam: u32, lag: f64) -> Result<Vec<Hit>> {
         self.measure(m, cam, lag)
     }
+}
+
+/// 近い所が続かないように並べ替える。先頭から少しずつ見て、足りたら止められる
+fn spread(v: &mut Vec<i64>) {
+    let n = v.len().next_power_of_two();
+    let bits = n.trailing_zeros();
+    let order = (0..n).map(|i| if bits == 0 { 0 } else { i.reverse_bits() >> (usize::BITS - bits) }).filter(|i| *i < v.len());
+    *v = order.map(|i| v[i]).collect();
+}
+
+/// 3か所以上が、ほぼ同じ位置を指しているか。まぐれで似た絵が混ざっても、位置はそろわない
+fn agree(hits: &[Hit]) -> bool {
+    hits.iter().any(|h| hits.iter().filter(|o| (o.lag - h.lag).abs() < 0.05 + 1e-3 * (o.at - h.at).abs()).count() >= 3)
 }
 
 /// 音だけのファイルを、同じ読み方で読めるようにする
@@ -451,6 +581,47 @@ fn solve(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Vec<f64> {
 /// 測った所の重み。決め手に欠ける所ほど、軽く見る
 fn trust(h: &Hit) -> f64 {
     if h.clear() { 1.0 } else { (h.margin() / 0.02).powi(2).max(0.01) }
+}
+
+/// PGM収録だけのときの仕上げ。PGMに出ている所しか測れないので、測った所が少なく、短い間に固まることがある。
+/// 測りの粗さ（1フレーム）で説明できるクロックのずれは、ずれていないとみなす。
+pub fn settle_bare(group: &mut [&mut Found], fps: f64) {
+    settle(group, fps);
+    let good = |f: &&&mut Found| f.how != How::Hand && f.camera.is_some() && !f.hits.is_empty();
+    let slope = group.iter().find(good).map_or(0.0, |f| f.slope);
+    let (mut n, mut spread) = (0.0, 0.0);
+    for f in group.iter().filter(good) {
+        let mid = f.hits.iter().map(|h| h.at).sum::<f64>() / f.hits.len() as f64;
+        n += f.hits.len() as f64;
+        spread += f.hits.iter().map(|h| (h.at - mid).powi(2)).sum::<f64>();
+    }
+    let unit = group.iter().find(good).map_or(0.0, |f| (1.0 / fps).max(1.0 / f.media.rate.fps()));
+    // ゆっくり動く絵ばかりだと、測りの外れは同じ向きにかたよる。その分、ずれを疑う線を上げる
+    let rough = if group.iter().filter(good).flat_map(|f| &f.hits).filter(|h| h.clear()).count() >= 3 { 0.5 } else { 1.0 };
+    if slope == 0.0 || n < 1.0 || slope.abs() > 3.0 * rough * unit / spread.max(1e-9).sqrt() {
+        return;
+    }
+    for f in group.iter_mut().filter(|f| good(&&**f)) {
+        let mut hits: Vec<Hit> = f.hits.clone();
+        let center = |hits: &[Hit]| hits.iter().map(|h| h.lag * trust(h)).sum::<f64>() / hits.iter().map(trust).sum::<f64>();
+        let off = |h: &Hit, c: f64| (h.lag - c).abs() / unit;
+        while hits.len() > 2 {
+            let c = center(&hits);
+            let (i, far) = hits.iter().map(|h| off(h, c)).enumerate().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+            if far <= 1.0 {
+                break;
+            }
+            hits.remove(i);
+        }
+        let c = center(&hits);
+        let worst = hits.iter().map(|h| off(h, c)).fold(0.0, f64::max);
+        let dropped = f.hits.len() - hits.len();
+        // 1か所ずつの決め手を足し合わせる。はっきりした所3つぶんに近ければ足りる
+        let enough = hits.len() >= 3 && hits.iter().map(|h| (h.margin() / 0.02).min(1.0)).sum::<f64>() >= 2.5;
+        if enough && worst <= 1.0 && dropped <= (hits.len() / 4).max(1) {
+            (f.lag, f.slope, f.status, f.worst, f.note) = (c, 0.0, Status::Matched, Some(worst), Text::default());
+        }
+    }
 }
 
 /// 同じカメラの素材は、クロックのずれが共通。外れた測定を捨てながら、直線を当てはめる。
@@ -506,6 +677,7 @@ pub fn settle(group: &mut [&mut Found], fps: f64) {
             continue;
         }
         if h.is_empty() {
+            // PGM収録だけのときに多いのは、一度もPGMに出ていないカメラ
             (f.status, f.note, f.worst) = (Status::Undecided, text!("映像が一致する位置が見つかりませんでした。", "No position with matching picture was found."), None);
             continue;
         }

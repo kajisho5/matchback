@@ -78,6 +78,7 @@ function OfFile({ view, f }: { view: View; f: File }) {
                     {c.name && !/^Camera \d+$/.test(c.name) ? t.named(c.n, c.name) : t.camera(c.n)}
                   </option>
                 ))}
+                {show.bare && <option value={freeCamera(show.cameras)}>{w.newCamera(freeCamera(show.cameras))}</option>}
               </select>
               <span className="pointer-events-none absolute top-1.5 right-2">
                 <Icon n="down" s={12} />
@@ -156,6 +157,13 @@ function OfFile({ view, f }: { view: View; f: File }) {
       <p className="hint mx-5 pl-[22px]">{w.useHint}</p>
     </>
   );
+}
+
+/** まだ使っていない、いちばん小さいカメラの番号 */
+function freeCamera(cameras: { n: number }[]): number {
+  let n = 1;
+  while (cameras.some((c) => c.n === n)) n++;
+  return n;
 }
 
 function Fit({ f }: { f: File }) {
@@ -239,7 +247,7 @@ function OfCamera({ view, lanes, n }: { view: View; lanes: Lanes; n: number }) {
           {!mine.length && <span className="hint block">{w.noneHint}</span>}
         </Prop>
         <Prop l={w.replaced}>{t.duration(sum("original"))}</Prop>
-        <Prop l={w.still}>{t.duration(sum("live") + sum("undecided"))}</Prop>
+        {!show.bare && <Prop l={w.still}>{t.duration(sum("live") + sum("undecided"))}</Prop>}
       </div>
     </>
   );

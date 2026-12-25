@@ -1,12 +1,13 @@
 //! 本番1つぶんの収録。どのスイッチャーで録ったかには関わらない形にそろえる。
 //!
-//! 機種ごとの読み方は、それぞれのファイルに書く（いまは atem.rs だけ）。合わせる処理は、ここだけを見る。
+//! 機種ごとの読み方は、それぞれのファイルに書く（atem.rs）。ISO収録が無く、PGM収録だけのときは pgm.rs。合わせる処理は、ここだけを見る。
+use crate::cuts::Take;
 use crate::media::{Field, Media};
 use crate::timecode::Clock;
 use crate::words::Text;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// 収録ファイル1つ。長い収録は、スイッチャーが自動でいくつかに分ける。
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -65,8 +66,36 @@ pub struct Camera {
 }
 
 impl Show {
+    /// 見つけたカットを入れる（PGM収録だけのとき）。素材の決まっていない所は、PGMの映像のままにする
+    pub fn cut(&mut self, takes: &[Take], camera: impl Fn(&Path) -> Option<u32>) {
+        self.shots.clear();
+        for t in takes {
+            let source = t.path.as_deref().and_then(&camera).map_or_else(|| Source::Program("PGM".into()), Source::Camera);
+            match self.shots.last_mut() {
+                // 同じカメラのファイルが替わっただけなら、カットではない
+                Some(l) if l.source == source => l.end = t.end,
+                _ => self.shots.push(Shot { start: t.start, end: t.end, source, mix: 0 }),
+            }
+        }
+        let end = self.shots.last().map_or(0, |s| s.end);
+        if end < self.total {
+            self.shots.push(Shot { start: end, end: self.total, source: Source::Nothing, mix: 0 });
+        }
+    }
     pub fn fps(&self) -> f64 {
         self.clock.rate.fps()
+    }
+    /// ISO収録が無い。PGM収録だけを手がかりにする
+    pub fn bare(&self) -> bool {
+        self.cameras.values().all(|c| c.iso.is_empty())
+    }
+    /// PGM収録の k フレーム目が入っているファイルと、その中での位置
+    pub fn air_at(&self, k: i64) -> Option<(&Part, i64)> {
+        self.program.iter().find(|p| p.start <= k && k < p.end()).map(|p| (p, k - p.start))
+    }
+    /// 映像の決まりごと（大きさなど）の手本にするファイル
+    fn model(&self) -> Option<&Media> {
+        self.cameras.values().flat_map(|c| &c.iso).chain(&self.program).next().map(|p| &p.media)
     }
     pub fn tc(&self, k: i64) -> String {
         self.clock.tc(self.origin + k)
@@ -84,9 +113,9 @@ impl Show {
         self.cameras.get(&cam)?.iso.iter().find(|p| p.start <= k && k < p.end()).map(|p| (p, k - p.start))
     }
     pub fn field(&self) -> Option<Field> {
-        self.cameras.values().flat_map(|c| &c.iso).next().and_then(|p| p.media.field)
+        self.model().and_then(|m| m.field)
     }
     pub fn size(&self) -> (u32, u32) {
-        self.cameras.values().flat_map(|c| &c.iso).next().map_or((1920, 1080), |p| p.media.size)
+        self.model().map_or((1920, 1080), |m| m.size)
     }
 }

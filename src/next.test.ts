@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { File, View } from "./api";
 import { blocked, next } from "./next";
-import { speak } from "./words";
+import { speak, t } from "./words";
 
-const show = { generation: 1, name: "架空公演", root: "/a", num: 60000, den: 1001, drop: true, origin: 0, total: 9000, width: 1920, height: 1080, cameras: [{ n: 1, name: "Camera 1" }], cuts: [0], shots: [1], sound: true, notes: [] };
+const show = { generation: 1, name: "架空公演", root: "/a", num: 60000, den: 1001, drop: true, bare: false, origin: 0, total: 9000, width: 1920, height: 1080, cameras: [{ n: 1, name: "Camera 1" }], cuts: [0], shots: [1], sound: true, notes: [] };
 const file = (id: number, state: File["state"], more: Partial<File> = {}): File => ({ id, name: `C${id}.MP4`, path: `/b/C${id}.MP4`, camera: 1, state, note: { ja: "", en: "" }, used: true, info: null, span: [0, 100], shift: 0, points: 5, worst: 0.2, drift: null, slips: [0, 0], overlap: 0, ...more });
-const view = (more: Partial<View> = {}): View => ({ rev: 1, opening: false, held: 0, ask: false, show, files: [], lanes: 1, job: null, paused: false, ready: true, davinci: { state: "closed" }, sending: null, sent: null, changed: false, trouble: null, update: { version: null, part: null }, project: null, undo: false, redo: false, ...more });
+const view = (more: Partial<View> = {}): View => ({ rev: 1, opening: false, held: 0, ask: false, show, files: [], lanes: 1, job: null, paused: false, ready: true, cutting: false, davinci: { state: "closed" }, sending: null, sent: null, changed: false, trouble: null, update: { version: null, part: null }, project: null, undo: false, redo: false, ...more });
 const go = (n: ReturnType<typeof next>) => [...n.buttons, ...n.far].filter((b) => b.go).map((b) => b.label);
 
 describe("次は", () => {
@@ -17,12 +17,31 @@ describe("次は", () => {
     for (const f of files) for (const d of davinci) for (const to of ["open", "new"] as const) for (const paused of [false, true]) expect(go(next(view({ files: f, davinci: d, paused }), to, null)).length).toBeLessThanOrEqual(1);
   });
 
-  it("何も無いときは、ISO収録から", () => {
+  it("何も無いときは、スイッチャーの収録から", () => {
     const n = next(view({ show: null }), "open", null);
-    expect(n.text).toBe("ISO収録のフォルダを読み込みます。");
+    expect(n.text).toBe("スイッチャーの収録を読み込みます。");
     expect(go(n)).toEqual(["フォルダを選択…"]);
+    expect(n.buttons.map((b) => b.act)).toEqual(["pick", "pick-pgm"]);
     speak("en");
-    expect(next(view({ show: null, held: 1 }), "open", null).text).toBe("Add the ISO recording folder. 1 original clip waiting.");
+    expect(next(view({ show: null, held: 1 }), "open", null).text).toBe("Add the switcher recording. 1 original clip waiting.");
+  });
+
+  it("カットを見つけ終わるまで、送れない", () => {
+    const v = view({ files: [file(1, "matched"), file(2, "undecided")], cutting: true, job: { file: null, part: 0.4 } });
+    const n = next(v, "open", null);
+    expect([n.mark, n.part, blocked(n)]).toEqual(["working", 0.4, "カットの検出が終わると送れます"]);
+    expect(go(next({ ...v, paused: true, job: null }, "open", null))).toEqual(["再開"]);
+    // 見つけ終わったら、要確認の素材を聞く
+    expect(next({ ...v, cutting: false, job: null }, "open", null).file).toBe(2);
+  });
+
+  it("PGM収録だけのときは、「ISO収録」と言わない", () => {
+    speak("ja", true);
+    expect([t.iso, t.status.fill.live, t.timeline.still, t.props.same]).toEqual(["PGM収録", "PGMのまま", "PGMのまま", "PGM収録と同じ"]);
+    speak("en");
+    expect(t.status.fill.live).toBe("On PGM");
+    speak("ja", false);
+    expect(t.status.fill.live).toBe("ISO収録のまま");
   });
 
   it("何本目かを数える", () => {

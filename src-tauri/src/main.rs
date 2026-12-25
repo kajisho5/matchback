@@ -16,13 +16,13 @@ mod update;
 mod view;
 mod worker;
 
-use desk::{Desk, File, Lanes, Shared, State, Trouble};
+use desk::{Bring, Desk, File, Lanes, Shared, State, Trouble};
 use engine::matching::{Found, How, Status, share};
 use engine::resolve::To;
 use engine::show::Show;
 use engine::trouble;
 use engine::words::{Text, names};
-use engine::{atem, export, folder, media, text};
+use engine::{atem, export, folder, media, pgm, text};
 use keep::{Recent, Recents};
 use picture::{Pair, Pictures, Sel};
 use prefs::Prefs;
@@ -119,17 +119,25 @@ fn halt(c: Here) {
 // ---- 入れる
 
 /// 落とされた物、選ばれた物を受け取る。ISO収録か、カメラの元素材かは中身で見分ける。
+/// left: 「スイッチャーの収録」の枠に入れた。動画なら、PGM収録とみなす
 #[tauri::command]
-fn put(c: Here, paths: Vec<PathBuf>) {
-    take_in(&c, paths, false);
+fn put(c: Here, paths: Vec<PathBuf>, left: bool) {
+    let c: &Ctx = &c;
+    if !left || c.app.look().show.is_some() || paths.iter().any(|p| project::is(p) || atem::find(p).is_ok()) {
+        return take_in(c, Bring { program: None, paths }, false);
+    }
+    match pgm::pick(&paths) {
+        Ok(p) => take_in(c, Bring { program: Some(p), paths: vec![] }, false),
+        Err(e) => c.app.change(|d| d.trouble = Some(Trouble::Show(words(e)))),
+    }
 }
 
 /// 「いまの作業をどうするか」への答え。go なら、開こうとしていた物を開く
 #[tauri::command]
 fn answer(c: Here, go: bool) {
     let held = c.app.change(|d| d.ask.take());
-    if let Some(paths) = held.filter(|_| go) {
-        take_in(&c, paths, true);
+    if let Some(b) = held.filter(|_| go) {
+        take_in(&c, b, true);
     }
 }
 
@@ -143,15 +151,16 @@ fn has_record(p: &Path) -> bool {
 }
 
 /// sure: いまの作業を片付けてよいと、人が答えた
-fn take_in(c: &Ctx, paths: Vec<PathBuf>, sure: bool) {
+fn take_in(c: &Ctx, all: Bring, sure: bool) {
     let (app, data) = (c.app.clone(), c.data.clone());
     std::thread::spawn(move || {
-        let mut paths = paths;
+        let ask = all.clone();
+        let Bring { program, mut paths } = all;
         let file = paths.iter().find(|p| project::is(p)).cloned();
-        let mut record = paths.iter().find(|p| has_record(p)).cloned();
+        let mut record = program.clone().or_else(|| paths.iter().find(|p| has_record(p)).cloned());
         // 別の物に替わると、保存していない変更や、DaVinciへの送信が消える
         let swap = |d: &Desk| file.is_some() || record.as_ref().is_some_and(|p| d.show.as_ref().is_some_and(|s| !s.root.starts_with(p) && !p.starts_with(&s.root)));
-        if !sure && app.change(|d| (swap(d) && (d.dirty() || d.sending.is_some())).then(|| d.ask = Some(paths.clone())).is_some()) {
+        if !sure && app.change(|d| (swap(d) && (d.dirty() || d.sending.is_some())).then(|| d.ask = Some(ask)).is_some()) {
             return;
         }
         if let Some(p) = file {
@@ -175,7 +184,7 @@ fn take_in(c: &Ctx, paths: Vec<PathBuf>, sure: bool) {
             if app.change(|d| std::mem::replace(&mut d.opening, true)) {
                 return;
             }
-            let got = atem::load(&p);
+            let got = if program.is_some() { pgm::load(&p) } else { atem::load(&p) };
             app.change(|d| {
                 d.opening = false;
                 match got {
@@ -211,7 +220,7 @@ fn open_project(app: &Arc<Shared>, data: &Path, path: &Path) {
     app.change(|d| {
         d.opening = false;
         match got {
-            Ok((show, files)) => {
+            Ok((show, files, takes)) => {
                 log::write(&format!("project {}", path.display()));
                 d.close();
                 open(d, app, show, data);
@@ -222,6 +231,7 @@ fn open_project(app: &Arc<Shared>, data: &Path, path: &Path) {
                 d.project = Some(path.to_path_buf());
                 d.stop.again();
                 d.rebuild();
+                project::put(d, takes);
                 (d.saved, d.changed) = (d.essence(), false);
             }
             Err(e) => {
@@ -242,6 +252,7 @@ fn open(d: &mut Desk, app: &Arc<Shared>, show: Show, data: &Path) {
     d.close();
     let show = Arc::new(show);
     (d.keep, d.show) = (keep::Keep::open(data, &show), Some(show.clone()));
+    d.cuts = d.keep.cuts();
     d.rebuild();
     d.changed = false;
     let (app, generation, stop) = (app.clone(), d.generation, d.stop.clone());
@@ -420,8 +431,12 @@ fn use_file(c: Here, id: u32, used: bool) {
 fn set_camera(c: Here, id: u32, camera: u32) {
     c.app.change(|d| {
         d.mark("camera", id);
+        let bare = d.show.as_ref().is_some_and(|s| s.bare());
         if let Some(f) = d.file_mut(id) {
-            if let Some(x) = &mut f.found {
+            if let Some(x) = f.found.as_mut().filter(|_| bare) {
+                // 比べるISO収録が無いので、カメラの番号は名前と同じ。位置はそのまま
+                x.camera = Some(camera);
+            } else if let Some(x) = &mut f.found {
                 (x.camera, x.status, x.worst, x.note) = (Some(camera), Status::Undecided, None, Text::default());
                 x.hits.clear();
                 x.how = How::Picture;
@@ -559,17 +574,23 @@ struct RecentView {
 }
 
 /// 開くときに入れる物。プロジェクトファイルが無くなっていたら、収録と素材を入れ直す
-fn again(r: &Recent) -> Vec<PathBuf> {
+fn again(r: &Recent) -> Bring {
     match r.project.as_ref().filter(|p| p.exists()) {
-        Some(p) => vec![p.clone()],
-        None => std::iter::once(&r.root).chain(&r.files).cloned().collect(),
+        Some(p) => Bring { program: None, paths: vec![p.clone()] },
+        // 収録がファイルなら、PGM収録
+        None if folder::is_video(&r.root) => Bring { program: Some(r.root.clone()), paths: r.files.clone() },
+        None => Bring { program: None, paths: std::iter::once(&r.root).chain(&r.files).cloned().collect() },
     }
+}
+
+fn place_of(b: &Bring) -> PathBuf {
+    b.program.clone().unwrap_or_else(|| b.paths[0].clone())
 }
 
 #[tauri::command(async)]
 fn recents(c: Here) -> Vec<RecentView> {
     let line = |r: Recent| {
-        let place = again(&r).swap_remove(0);
+        let place = place_of(&again(&r));
         RecentView { name: r.project.as_ref().and_then(|p| p.file_stem()).map_or(r.name, |s| s.to_string_lossy().into_owned()), root: r.root, here: place.exists(), place, clips: r.files.len(), at: r.at }
     };
     Recents(c.data.join("recent.json")).all().into_iter().map(line).collect()
@@ -577,7 +598,7 @@ fn recents(c: Here) -> Vec<RecentView> {
 
 #[tauri::command]
 fn open_recent(c: Here, root: PathBuf, place: PathBuf) {
-    if let Some(r) = Recents(c.data.join("recent.json")).all().iter().find(|r| r.root == root && again(r)[0] == place) {
+    if let Some(r) = Recents(c.data.join("recent.json")).all().iter().find(|r| r.root == root && place_of(&again(r)) == place) {
         take_in(&c, again(r), false);
     }
 }
@@ -748,9 +769,11 @@ fn main() {
             tell(shared.clone(), h.clone());
             // アップデートで開き直したときと、アイコンに素材を落として開いたとき
             let mut first = keep::Reopen(data.join("reopen.json")).take();
-            first.extend(given(std::env::args().skip(1), &std::env::current_dir().unwrap_or_default()));
-            first.append(&mut EARLY.lock().unwrap());
-            if !first.is_empty() {
+            let more = given(std::env::args().skip(1), &std::env::current_dir().unwrap_or_default());
+            first.program = first.program.or(more.program);
+            first.paths.extend(more.paths);
+            first.paths.append(&mut EARLY.lock().unwrap());
+            if first != Bring::default() {
                 take_in(&ctx, first, false);
             }
             if check {
@@ -770,14 +793,24 @@ fn main() {
             if let tauri::RunEvent::Opened { urls } = _e {
                 let paths: Vec<PathBuf> = urls.iter().filter_map(|u| u.to_file_path().ok()).collect();
                 match _h.try_state::<Ctx>() {
-                    Some(c) => take_in(&c, paths, false),
+                    Some(c) => take_in(&c, Bring { program: None, paths }, false),
                     None => EARLY.lock().unwrap().extend(paths),
                 }
             }
         });
 }
 
-/// 起動のときに渡された場所
-fn given(args: impl Iterator<Item = String>, cwd: &Path) -> Vec<PathBuf> {
-    args.filter(|a| !a.starts_with('-')).map(|a| cwd.join(a)).filter(|p| p.exists()).collect()
+/// 起動のときに渡された場所。「--pgm=場所」は、PGM収録のファイル（できたアプリの試験に使う）
+fn given(args: impl Iterator<Item = String>, cwd: &Path) -> Bring {
+    let mut all = Bring::default();
+    for a in args {
+        let (pgm, a) = a.strip_prefix("--pgm=").map_or((false, a.as_str()), |x| (true, x));
+        let p = cwd.join(a);
+        match p.exists() {
+            true if pgm => all.program = Some(p),
+            true if !a.starts_with('-') => all.paths.push(p),
+            _ => {}
+        }
+    }
+    all
 }

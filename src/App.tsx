@@ -41,7 +41,8 @@ export function App() {
   useEffect(() => {
     const off = getCurrentWebview().onDragDropEvent(({ payload }) => {
       setOver(payload.type === "enter" || payload.type === "over");
-      if (payload.type === "drop") api.put(payload.paths);
+      // 最初の画面では、左がスイッチャーの収録、右が元素材。位置は、画面の拡大率を掛けた値で届く
+      if (payload.type === "drop") api.put(payload.paths, payload.position.x / window.devicePixelRatio < window.innerWidth / 2);
     });
     return () => void off.then((f) => f());
   }, []);
@@ -136,20 +137,20 @@ function useTold(): [string | null, (text: string) => void] {
 }
 
 function Empty({ view, over, recents, commands, title, leave }: AppProps) {
-  const act = (a: Do) => a === "pick" && void pick(true);
+  const act = (a: Do) => (a === "pick" ? void pick(true, true) : a === "pick-pgm" && void pick(false, true));
   return (
     <Shell title={title} dirty={false} commands={commands} recents={recents}>
       <NextLine next={next(view, "open", null)} view={view} act={act} update={() => leave("update")} />
-      <Start over={over} held={view.held} recents={recents} pick={() => void pick(true)} open={api.openRecent} clear={() => commands.forget?.run()} />
+      <Start over={over} held={view.held} recents={recents} pick={(folder, left) => void pick(folder, left)} open={api.openRecent} clear={() => commands.forget?.run()} />
       <QuietBar />
       {view.trouble && <TroubleDialog trouble={view.trouble} act={act} />}
     </Shell>
   );
 }
 
-async function pick(folder: boolean) {
-  const got = await open({ directory: folder, multiple: true, title: folder ? t.pick.folder : t.pick.files, filters: folder ? undefined : [{ name: t.pick.video, extensions: VIDEO }] });
-  if (got) api.put(Array.isArray(got) ? got : [got]);
+async function pick(folder: boolean, left = false) {
+  const got = await open({ directory: folder, multiple: true, title: folder ? t.pick.folder : left ? t.pick.pgm : t.pick.files, filters: folder ? undefined : [{ name: t.pick.video, extensions: VIDEO }] });
+  if (got) api.put(Array.isArray(got) ? got : [got], left);
 }
 
 /** その素材を見るのにいちばんいい所。PGMに出ている、いちばん長い区間の真ん中 */
@@ -223,7 +224,7 @@ function Bench({ view, show, lanes, over, recents, commands, title, told, save, 
 
   // 合わせている素材を追いかけ、終わったら、人が決める所か、できあがりを見せる
   const job = view.job?.file ?? null;
-  const busy = view.job !== null || (!view.paused && view.files.some((f) => usable(f) && !settled(f) && f.state !== "undecided"));
+  const busy = view.job !== null || (view.cutting && !view.paused) || (!view.paused && view.files.some((f) => usable(f) && !settled(f) && f.state !== "undecided"));
   const was = useRef(false);
   useEffect(() => {
     if (job !== null && follow.current) setSel({ kind: "file", id: job });
@@ -279,6 +280,8 @@ function Bench({ view, show, lanes, over, recents, commands, title, told, save, 
     switch (a) {
       case "pick":
         return void pick(true);
+      case "pick-pgm":
+        return void pick(false, true);
       case "pause":
         return api.pause();
       case "resume":

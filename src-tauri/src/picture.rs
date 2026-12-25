@@ -63,6 +63,11 @@ fn program(d: &Desk, k: i64) -> Option<Shot> {
     shot(format!("p{i}"), &s.program[i].media, k - s.program[i].start, true)
 }
 
+/// 左に出す、比べる相手。ISO収録があればそのカメラ、無ければPGM
+fn mate(d: &Desk, cam: u32, k: i64) -> Option<Shot> {
+    if d.show.as_ref()?.bare() { program(d, k) } else { iso(d, cam, k) }
+}
+
 fn placed(d: &Desk, id: u32) -> Option<Found> {
     d.file(id)?.place(d.show.as_ref()?.fps())
 }
@@ -91,14 +96,14 @@ pub fn pair(d: &Desk, sel: Sel, k: i64) -> Pair {
             let cut = plan.cuts.get(i);
             // 場面転換の間は2台の絵が混ざる。混ざった収録のPGMをそのまま見せる
             let mixing = plan.cuts.iter().skip(i.saturating_sub(1)).take(3).any(|c| c.mix > 0 && c.mix_at <= k && k < c.mix_at + c.mix);
-            let right = if mixing { program(d, k) } else { cut.and_then(|c| c.angle).and_then(|a| result(d, a, k)) };
+            let right = if mixing || show.bare() && cut.is_some_and(|c| c.angle.is_none()) { program(d, k) } else { cut.and_then(|c| c.angle).and_then(|a| result(d, a, k)) };
             Pair { left: program(d, k), right }
         }
-        Sel::Camera { n } => Pair { left: iso(d, n, k), right: result(d, n, k) },
+        Sel::Camera { n } => Pair { left: mate(d, n, k), right: result(d, n, k) },
         Sel::File { id } => {
             let Some(f) = placed(d, id) else { return Pair { left: program(d, k), right: None } };
             let at = (f.time(k as f64 / show.fps()) * f.media.rate.fps() + 1e-6).floor() as i64;
-            Pair { left: f.camera.map_or_else(|| program(d, k), |c| iso(d, c, k)), right: shot(format!("f{id}"), &f.media, at, false) }
+            Pair { left: f.camera.map_or_else(|| program(d, k), |c| mate(d, c, k)), right: shot(format!("f{id}"), &f.media, at, false) }
         }
     }
 }
@@ -222,9 +227,16 @@ impl Pictures {
         let (m, at) = {
             let d = self.app.look();
             let s = d.show.as_ref()?;
-            let parts = if cam == 0 { &s.program } else { &s.cameras.get(&cam)?.iso };
-            let p = parts.iter().find(|p| p.start <= k && k < p.end())?;
-            (p.media.clone(), k - p.start)
+            if cam > 0 && s.bare() {
+                // ISO収録が無ければ、元素材から出す
+                let plan = d.plan.as_ref()?;
+                let p = plan.at(cam, k)?;
+                (plan.media.get(&p.path)?.clone(), plan.frame(p, k, s.fps()))
+            } else {
+                let parts = if cam == 0 { &s.program } else { &s.cameras.get(&cam)?.iso };
+                let p = parts.iter().find(|p| p.start <= k && k < p.end())?;
+                (p.media.clone(), k - p.start)
+            }
         };
         let file = self.dir.join(crate::keep::tag(&m.path)).join(format!("{at}-{h}{}.jpg", if gray { "g" } else { "" }));
         if let Ok(b) = std::fs::read(&file) {

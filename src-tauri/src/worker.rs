@@ -1,7 +1,8 @@
 //! 素材を1本ずつ合わせる係。本番1つにつき、裏で1人だけ働く。
-use crate::desk::{Desk, Job, Shared, State, Task, Trouble};
+use crate::desk::{Cuts, Desk, Job, Shared, State, Task, Trouble};
+use engine::cuts::{self, Shelf, Take};
 use engine::show::Show;
-use engine::matching::{Found, How, Matcher, Status, settle};
+use engine::matching::{Found, How, Matcher, Status, settle, settle_bare};
 use engine::media::Media;
 use engine::tools::Stop;
 use engine::trouble;
@@ -11,9 +12,10 @@ use std::time::{Duration, Instant};
 /// 机の本番が入れ替わるまで働く
 pub fn work(app: Arc<Shared>, generation: u64, show: Arc<Show>, stop: Stop) {
     let mut matcher: Option<Matcher> = None;
+    let shelf = Shelf::default();
     while let Some(task) = app.wait(|d| if d.generation == generation { d.next().map(Some) } else { Some(None) }) {
         let id = match task {
-            Task::Prepare => None,
+            Task::Prepare | Task::Cuts => None,
             Task::Place(id) | Task::Check(id) => Some(id),
         };
         let part = progress(&app, generation, id);
@@ -43,6 +45,7 @@ pub fn work(app: Arc<Shared>, generation: u64, show: Arc<Show>, stop: Stop) {
         };
         match task {
             Task::Prepare => app.change(|d| d.ready = d.ready || d.generation == generation),
+            Task::Cuts => find(&app, generation, &show, m, &shelf, &stop),
             Task::Place(id) => {
                 let Some(media) = begin(&app, id, State::Working) else { continue };
                 let got = m.place(&media, &part);
@@ -91,7 +94,7 @@ pub fn work(app: Arc<Shared>, generation: u64, show: Arc<Show>, stop: Stop) {
                         Ok(hits) => {
                             // 近くで絵がぴったり合えば、そこに吸い付ける
                             let mut near = Found { camera: Some(cam), lag, hits, how: How::Picture, ..Found::new(media) };
-                            settle(&mut [&mut near], show.fps());
+                            if show.bare() { settle_bare(&mut [&mut near], show.fps()) } else { settle(&mut [&mut near], show.fps()) }
                             let slope = d.slope(cam);
                             let Some(f) = d.file_mut(id) else { return };
                             let hand = f.found.as_ref().is_some_and(|x| x.how == How::Hand);
@@ -121,6 +124,54 @@ pub fn work(app: Arc<Shared>, generation: u64, show: Arc<Show>, stop: Stop) {
             }
         }
     }
+}
+
+/// カットを見つける。途中で素材の位置が変わったら、そこでやめて最初からやり直す
+fn find(app: &Arc<Shared>, generation: u64, show: &Show, m: &Matcher, shelf: &Shelf, stop: &Stop) {
+    let Some(air) = &m.air else { return };
+    let started = app.change(|d| {
+        let key = d.uncut().filter(|_| d.generation == generation)?;
+        (d.job, d.partial) = (Some(Job { file: None, part: 0.0 }), Some(vec![]));
+        d.rebuild();
+        Some((key, d.sure()))
+    });
+    let Some((key, files)) = started else { return };
+    let mut tell = |part: f32, takes: Vec<Take>| {
+        app.change(|d| {
+            let same = d.generation == generation && d.uncut().as_ref() == Some(&key);
+            if same {
+                (d.job, d.partial) = (Some(Job { file: None, part }), Some(takes));
+                d.rebuild();
+            }
+            same
+        })
+    };
+    let begun = Instant::now();
+    let got = cuts::find(show, air, &files, shelf, stop, &mut tell);
+    app.change(|d| {
+        if d.generation != generation {
+            return;
+        }
+        (d.job, d.partial) = (None, None);
+        match got {
+            Ok(Some(takes)) => {
+                crate::log::write(&format!("cuts: {} takes, {} on camera, {:.1} s", takes.len(), takes.iter().filter(|t| t.path.is_some()).count(), begun.elapsed().as_secs_f32()));
+                d.cuts.retain(|c| c.key != key);
+                d.cuts.push(Cuts { key, takes });
+                if d.cuts.len() > 8 {
+                    d.cuts.remove(0);
+                }
+            }
+            Ok(None) => {}
+            Err(trouble::Trouble::Cancelled) => halt(d),
+            Err(trouble::Trouble::Say(s)) => {
+                crate::log::write(&format!("cuts: {s}"));
+                halt(d);
+                d.trouble = Some(Trouble::Cuts(s));
+            }
+        }
+        d.rebuild();
+    });
 }
 
 /// 「やめる」が効いたあとの片付け。続きは「続ける」を押すまで待つ
