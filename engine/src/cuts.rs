@@ -542,6 +542,13 @@ pub fn find(show: &Show, air: &Air, files: &[Found], shelf: &Shelf, stop: &Stop,
     });
     me.tones = tones.into_iter().collect::<Result<_>>()?;
 
+    for (n, a, b) in [("DSC_4410", 6015, 6080), ("DSC_4410", 1370, 1445), ("A001", 6444, 6520)] {
+        let f = files.iter().position(|f| f.media.path.to_string_lossy().contains(n)).unwrap();
+        let t = &me.tones[f];
+        eprintln!("== {n} all {:.2} part {:.2} 上限 {:.2} {:.2}", t.all, t.part, t.all * 2.0 + 1.0, t.part * 2.0 + 6.0);
+        for (i, g) in me.compare(f, a, b)?.iter().enumerate() { let Some(g) = g else { eprint!("{}:無 ", a + i as i64); continue }; eprint!("{}:{:.2}/{:.1}{} ", a + i as i64, g.all, g.part, if t.same(g) { "" } else { "x" }); }
+        eprintln!();
+    }
     let takes = |who: &[u16]| runs(who).into_iter().map(|(start, end, f)| Take { start, end, path: (f != NONE).then(|| files[f as usize].media.path.clone()) }).collect::<Vec<_>>();
     let mut who: Vec<u16> = Vec::with_capacity(show.total as usize);
     for some in air.parts.chunks(12) {

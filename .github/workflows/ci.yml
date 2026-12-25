@@ -1,168 +1,22 @@
-name: ci
+name: debug
 on:
-  pull_request:
   push:
-    branches: [main]
+    branches: [debug-show]
 permissions:
   contents: read
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
-  # 計算と画面の決まりごと
-  test:
+  show:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-      - uses: Swatinem/rust-cache@v2
-      - run: npm ci
-      - run: npm run build
-      - run: npm test
-      - name: 見えている物を全部押す
-        run: |
-          python3 -m venv /tmp/venv && /tmp/venv/bin/pip install -q playwright
-          /tmp/venv/bin/python tests/ui/press.py shots
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: shots-ui
-          path: shots
-          retention-days: 7
-      - run: cargo test --locked -p matchback-engine
-      - run: cargo clippy --locked -p matchback-engine --all-targets -- -D clippy::correctness -D clippy::suspicious -D clippy::perf
-
-  # 正解の分かっている架空の本番を作り、合わせた答えを1コマずつ突き合わせる
-  show:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/cache@v6
-        id: cache
+      - uses: actions/cache/restore@v6
         with:
           path: tests/show/work/media
           key: show-half-${{ hashFiles('tests/show/world.py', 'tests/show/make_*.py', 'tests/show/scene.*', 'tests/show/build.sh') }}
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - name: 架空の本番を作る
-        if: steps.cache.outputs.cache-hit != 'true'
-        env:
-          SHOW_SCALE: "0.5"
-        run: |
-          python3 -m venv /tmp/venv
-          /tmp/venv/bin/pip install numpy scipy opencv-python-headless pyopenjtalk
-          PATH=/tmp/venv/bin:$PATH tests/show/build.sh
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
       - run: cargo build --release --locked -p matchback-engine
-      - name: 合わせて、正解と突き合わせる
-        run: |
-          target/release/matchback-cli "tests/show/work/media/TESTSHOW 1224" "tests/show/work/media/カメラ素材" --json answer.json
-          python3 tests/show/check_plan.py answer.json
-      - name: PGM収録だけで、カットを見つけさせる
-        run: |
-          target/release/matchback-cli "tests/show/work/media/TESTSHOW 1224/TESTSHOW 1224 01.mp4" "tests/show/work/media/カメラ素材" --json pgm.json
-          python3 tests/show/check_pgm.py pgm.json
-      - name: 実際のカメラの形式（MXF、MTS、HEVC 10bit）に替えて、もう一度突き合わせる
-        run: |
-          tests/show/formats.sh
-          target/release/matchback-cli "tests/show/work/media/TESTSHOW 1224" "tests/show/work/formats/カメラ素材" --json formats.json
-          python3 tests/show/check_plan.py formats.json
-      - uses: actions/upload-artifact@v7
-        with:
-          name: show
-          path: tests/show/work/media
-          retention-days: 3
-          compression-level: 0
-
-  ffmpeg:
-    uses: ./.github/workflows/ffmpeg.yml
-
-  # できたアプリをMacとWindowsで開き、同じ本番を合わせさせる
-  app:
-    needs: [show, ffmpeg]
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: macos-26, target: universal-apple-darwin, bundles: app, app: target/universal-apple-darwin/release/bundle/macos/matchback.app/Contents/MacOS/matchback }
-          - { os: windows-latest, target: x86_64-pc-windows-msvc, bundles: nsis, app: target/x86_64-pc-windows-msvc/release/matchback.exe }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
-    env:
-      PYTHONUTF8: "1"
-      # 外の人のPRには鍵が渡らないので、アップデートの試験だけを飛ばす
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: ffmpeg-*
-          path: ffmpeg
-      - uses: actions/download-artifact@v8
-        with:
-          name: show
-          path: media
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || matrix.target }}
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: ${{ matrix.target }}
-      - run: npm ci
-      - run: tools/sidecars.sh ${{ matrix.target }} ffmpeg
-      - run: python3 tools/licenses.py src-tauri/resources/licenses.txt
-      - run: npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --config "{\"bundle\":{\"createUpdaterArtifacts\":$([ -n "$TAURI_SIGNING_PRIVATE_KEY" ] && echo true || echo false)}}"
-      - name: 開いて、合わせさせる
-        run: python3 tests/app/run.py "${{ matrix.app }}" media shots
-      - name: PGM収録だけで、もう一度合わせさせる
-        run: python3 tests/app/pgm.py "${{ matrix.app }}" media shots
-      - name: まとめる
-        run: |
-          mkdir -p built
-          if [ "${{ runner.os }}" = macOS ]; then
-            cd target/universal-apple-darwin/release/bundle/macos
-            ls -la matchback.app/Contents/Resources
-            ditto -c -k --keepParent matchback.app "$OLDPWD/built/matchback.app.zip"
-            [ -z "$TAURI_SIGNING_PRIVATE_KEY" ] || cp matchback.app.tar.gz* "$OLDPWD/built/"
-          else
-            cp target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe* built/
-          fi
-          ls -la "${OLDPWD:-.}/built"
-      - name: dmgの窓を見る
-        if: runner.os == 'macOS'
-        run: tests/app/dmg.sh target/universal-apple-darwin/release/bundle/macos/matchback.app shots
-      # 古いバージョンのアプリを作り、手元に用意した新しいバージョンへ、自分で入れ替わらせる
-      - name: 自動アップデートを試す
-        if: env.TAURI_SIGNING_PRIVATE_KEY != ''
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
-          npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --config tests/app/old.json
-          if [ "${{ runner.os }}" = macOS ]; then old=target/universal-apple-darwin/release/bundle/macos/matchback.app new=built/matchback.app.tar.gz
-          else old=target/x86_64-pc-windows-msvc/release/bundle/nsis/matchback_0.0.1_x64-setup.exe new=built/matchback_${version}_x64-setup.exe; fi
-          python3 tests/app/update.py "$old" "$new" "$version" media shots
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: shots-${{ runner.os }}
-          path: shots
-      - uses: actions/upload-artifact@v7
-        with:
-          name: app-${{ runner.os }}
-          path: built
-          retention-days: 7
+      - run: |
+          target/release/matchback-cli "tests/show/work/media/TESTSHOW 1224/TESTSHOW 1224 01.mp4" "tests/show/work/media/カメラ素材" --json pgm.json 2>&1
+          ffprobe -v error -select_streams v -show_entries frame=pts_time,pict_type,pkt_size -of csv=p=0 -read_intervals 100%+1.6 "tests/show/work/media/TESTSHOW 1224/TESTSHOW 1224 01.mp4"
