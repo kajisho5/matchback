@@ -13,8 +13,10 @@ import sys
 import world as w
 
 name = lambda p: re.split(r"[\\/]", p)[-1].rsplit(".", 1)[0]
-# 混ざり始めと終わりの前後は、数フレーム広めにPGMのままにしてよい
+# 混ざり始めの前は、数フレーム広めにPGMのままにしてよい
 NEAR = 14
+# 混ざり終わったあとは、PGMの圧縮で前の絵の跡が残り、次のキーフレームで消える。そこまではPGMのままでよい
+TRACE = 45
 
 
 def main():
@@ -36,7 +38,7 @@ def main():
     soft = set()
     for k, (_, b, _) in enumerate(air):
         if b is not None:
-            soft.update(range(k - NEAR, k + NEAR + 1))
+            soft.update(range(k - NEAR, k + TRACE + 1))
     wrong, off, kept, spare = 0, 0, 0, 0
     pieces = {int(c): a["pieces"] for c, a in plan["angles"].items()}
     for cut in plan["cuts"]:

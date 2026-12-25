@@ -256,6 +256,12 @@ impl Tone {
     fn same(&self, g: Gap) -> bool {
         g.all <= self.all * 2.0 + 1.0 && g.part <= self.part * 2.0 + 6.0
     }
+
+    /// 絵柄は同じで、全体の明るさだけが少し違うか。強い光のあとは、PGMの圧縮で、しばらく光の跡が残る。
+    /// 文字やPinPは升目の差に出るので、そちらの上限はゆるめない
+    fn glow(&self, g: Gap) -> bool {
+        self.same(Gap { all: g.all / 1.5, ..g })
+    }
 }
 
 /// カットの1区間。素材が決められない所は path が None
@@ -414,7 +420,9 @@ impl Finder<'_> {
         }
         // 途中で変わっている。見えた素材だけを端から端まで見くらべ、フレームごとにいちばん近いものを選ぶ
         let all: Vec<(usize, Vec<Option<Gap>>)> = some.into_iter().map(|(f, ..)| Ok((f, self.compare(f, a, b)?))).collect::<Result<_>>()?;
-        Ok((0..n).map(|i| all.iter().filter_map(|(f, g)| g[i].filter(|g| self.tones[*f].same(*g)).map(|g| (g.all, *f as u16))).min_by(|x, y| x.0.total_cmp(&y.0)).map_or(NONE, |x| x.1)).collect())
+        let mut who: Vec<u16> = (0..n).map(|i| all.iter().filter_map(|(f, g)| g[i].filter(|g| self.tones[*f].same(*g)).map(|g| (g.all, *f as u16))).min_by(|x, y| x.0.total_cmp(&y.0)).map_or(NONE, |x| x.1)).collect();
+        mend(&mut who, |i, f| all.iter().any(|(g, gaps)| *g == f as usize && gaps[i].is_some_and(|x| self.tones[*g].glow(x))));
+        Ok(who)
     }
 
     /// ゆっくり混ざり始める所は、混ざり始めのフレームが「同じ」に見える。はっきり同じになる所まで、境目を下げる
@@ -473,6 +481,17 @@ fn runs(who: &[u16]) -> Vec<(i64, i64, u16)> {
         }
     }
     out
+}
+
+/// 同じ素材にはさまれた短い「決められない」のうち、`glow` が全フレームで成り立つ所をつなぐ
+fn mend(who: &mut [u16], glow: impl Fn(usize, u16) -> bool) {
+    const FLASH: i64 = 20;
+    for w in runs(who).windows(3) {
+        let (a, b, f) = w[1];
+        if f == NONE && w[0].2 == w[2].2 && b - a <= FLASH && (a..b).all(|k| glow(k as usize, w[0].2)) {
+            who[a as usize..b as usize].fill(w[0].2);
+        }
+    }
 }
 
 /// 数フレームだけの乱れを片付ける。短い「決められない」は前後につなぎ、短すぎる素材は残さない
@@ -612,6 +631,21 @@ mod tests {
         assert!((0..28).all(|k| same(k, &own[k])));
         assert!(!same(30, &own[30]) && !same(35, &own[35]));
         assert!(!same(10, &log(&scene(0, 10, 1.0))));
+    }
+
+    #[test]
+    fn 光の跡はつなぎ_文字や長い所はつながない() {
+        let tone = Tone::plain();
+        // 実際に出た値：光の跡は全体が上限を少し超えるだけ。文字は升目の差が大きい
+        let (flash, title) = (Gap { all: 4.3, part: 1.5 }, Gap { all: 4.3, part: 30.0 });
+        assert!(!tone.same(flash) && tone.glow(flash) && !tone.glow(title));
+        let v = [vec![1; 10], vec![NONE; 9], vec![1; 10], vec![NONE; 9], vec![2; 10], vec![NONE; 30], vec![2; 10]].concat();
+        let mut all = v.clone();
+        mend(&mut all, |_, _| true);
+        assert_eq!(runs(&all), [(0, 29, 1), (29, 38, NONE), (38, 48, 2), (48, 78, NONE), (78, 88, 2)]);
+        let mut none = v.clone();
+        mend(&mut none, |k, _| k != 15);
+        assert_eq!(none, v);
     }
 
     #[test]
