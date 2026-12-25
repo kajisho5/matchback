@@ -1,13 +1,15 @@
 //! 机の上。入れた本番と元素材、合わせた結果を1か所で持つ。画面は、ここを映すだけ。
 use crate::keep::Keep;
-use engine::show::Show;
-use engine::matching::{Found, How, Status, settle};
+use engine::cuts::{self, Take};
+use engine::show::{Camera, Show};
+use engine::matching::{Found, How, Status, settle, settle_bare};
 use engine::media::Media;
+use engine::pgm;
 use engine::plan::{self, Kind, Plan};
 use engine::resolve::{Now, Problem, Sent, Step};
 use engine::tools::Stop;
 use engine::words::Text;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -105,6 +107,15 @@ pub enum Task {
     Prepare,
     Place(u32),
     Check(u32),
+    /// カットを見つける（PGM収録だけのとき）
+    Cuts,
+}
+
+/// 見つけたカット。どの素材を、どの位置に置いて見つけたかも覚えておく
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Cuts {
+    pub key: String,
+    pub takes: Vec<Take>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -122,6 +133,8 @@ pub enum Trouble {
     Show(Text),
     /// 合わせる準備ができなかった
     Prepare(Text),
+    /// カットを見つけている途中で、素材を読めなくなった
+    Cuts(Text),
     /// 入れた物の中に、動画が無かった
     Empty,
     /// プロジェクトファイルを開けない、保存できない
@@ -140,6 +153,14 @@ pub struct Update {
     pub part: Option<f32>,
 }
 
+/// 入れられた物
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Bring {
+    /// PGM収録のファイル。人がそう決めて入れた物だけ
+    pub program: Option<PathBuf>,
+    pub paths: Vec<PathBuf>,
+}
+
 #[derive(Default)]
 pub struct Desk {
     /// 本番を入れ替えるたびに増える。古い仕事の答えを捨てるのに使う
@@ -149,7 +170,7 @@ pub struct Desk {
     /// ISO収録より先に入れられた元素材。収録が入ったら足す
     pub held: Vec<PathBuf>,
     /// 別の物を開こうとしたが、いまの作業をどうするかを、先に聞く物
-    pub ask: Option<Vec<PathBuf>>,
+    pub ask: Option<Bring>,
     pub show: Option<Arc<Show>>,
     pub keep: Keep,
     pub stop: Stop,
@@ -161,6 +182,10 @@ pub struct Desk {
     pub last_id: u32,
     pub plan: Option<Arc<Plan>>,
     pub lanes: Arc<Lanes>,
+    /// 見つけたカット。新しい物が後ろ。位置を戻したときに、見つけ直さずに済ませる
+    pub cuts: Vec<Cuts>,
+    /// カットを見つけている途中の、頭からここまでの分
+    pub partial: Option<Vec<Take>>,
     pub davinci: Option<Now>,
     pub looking: bool,
     pub sending: Option<Step>,
@@ -265,29 +290,76 @@ impl Desk {
         if let Some(f) = self.files.iter().find(|f| f.check && f.state == State::Done) {
             return Some(Task::Check(f.id));
         }
-        self.files.iter().find(|f| f.state == State::Waiting && f.used).map(|f| Task::Place(f.id))
+        if let Some(f) = self.files.iter().find(|f| f.state == State::Waiting && f.used) {
+            return Some(Task::Place(f.id));
+        }
+        self.uncut().map(|_| Task::Cuts)
+    }
+
+    /// カットを見つける手がかりになる素材。位置の決まった物だけ
+    pub fn sure(&self) -> Vec<Found> {
+        let fps = self.show.as_ref().map_or(1.0, |s| s.fps());
+        self.files.iter().filter(|f| f.used && f.matched()).filter_map(|f| f.place(fps)).collect()
+    }
+
+    /// いまの素材の置き方で、まだカットを見つけていなければ、その置き方
+    pub fn uncut(&self) -> Option<String> {
+        if !self.show.as_ref().is_some_and(|s| s.bare()) || self.files.iter().any(|f| f.used && (f.check || matches!(f.state, State::Reading | State::Waiting | State::Working))) {
+            return None;
+        }
+        let sure = self.sure();
+        let key = cuts::key(&sure);
+        (!sure.is_empty() && self.cuts.iter().all(|c| c.key != key)).then_some(key)
+    }
+
+    /// PGM収録だけのとき。カメラの番号と、見つけたカットを、本番の形に入れる
+    fn shape(&mut self, show: Arc<Show>) -> Arc<Show> {
+        let mut show = Show::clone(&show);
+        pgm::number(&mut self.files.iter_mut().filter(|f| f.state == State::Done).filter_map(|f| f.found.as_mut()).collect::<Vec<_>>());
+        let on = |f: &&File| f.used && f.state == State::Done;
+        show.cameras = self.files.iter().filter(on).filter_map(|f| f.found.as_ref()?.camera).map(|c| (c, Camera { name: format!("Camera {c}"), ..Default::default() })).collect();
+        for cam in show.cameras.keys() {
+            let mut group: Vec<&mut Found> = self.files.iter_mut().filter(|f| f.state == State::Done && f.used).filter_map(|f| f.found.as_mut()).filter(|f| f.camera == Some(*cam)).collect();
+            settle_bare(&mut group, show.fps());
+        }
+        let key = cuts::key(&self.sure());
+        let takes = self.cuts.iter().find(|c| c.key == key).map(|c| &c.takes).or(self.partial.as_ref()).or(self.cuts.last().map(|c| &c.takes)).filter(|_| !key.is_empty());
+        let camera = |p: &std::path::Path| self.files.iter().filter(on).find(|f| f.path == p && f.matched()).and_then(|f| f.found.as_ref()?.camera);
+        let takes = takes.cloned().unwrap_or_default();
+        show.cut(&takes, camera);
+        Arc::new(show)
     }
 
     /// 同じカメラの素材をまとめて仕上げ、タイムラインの設計図を作り直す
     pub fn rebuild(&mut self) {
-        let Some(show) = self.show.clone() else {
+        let Some(mut show) = self.show.clone() else {
             self.plan = None;
             self.lanes = Arc::default();
             return;
         };
         let fps = show.fps();
-        for cam in show.cameras.keys() {
-            let mut group: Vec<&mut Found> = self.files.iter_mut().filter(|f| f.state == State::Done && f.used).filter_map(|f| f.found.as_mut()).filter(|f| f.camera == Some(*cam)).collect();
-            settle(&mut group, fps);
+        if show.bare() {
+            show = self.shape(show);
+            self.show = Some(show.clone());
+        } else {
+            self.settle(&show);
         }
         let live: Vec<(u32, Found)> = self.files.iter().filter(|f| f.state == State::Done && f.used).filter_map(|f| Some((f.id, f.place(fps)?))).collect();
         let plan = plan::build(&show, &live.iter().map(|(_, f)| f).collect::<Vec<_>>());
         self.lanes = Arc::new(lanes(&show, &plan, &self.files, &live, self.lanes.rev + 1));
-        if self.plan.as_ref().is_none_or(|p| p.angles != plan.angles) {
+        if self.plan.as_ref().is_none_or(|p| p.angles != plan.angles || p.cuts != plan.cuts) {
             self.changed = true;
         }
         self.plan = Some(Arc::new(plan));
-        self.keep.save(&self.files);
+        self.keep.save(&self.files, &self.cuts);
+    }
+
+    fn settle(&mut self, show: &Show) {
+        let fps = show.fps();
+        for cam in show.cameras.keys() {
+            let mut group: Vec<&mut Found> = self.files.iter_mut().filter(|f| f.state == State::Done && f.used).filter_map(|f| f.found.as_mut()).filter(|f| f.camera == Some(*cam)).collect();
+            settle(&mut group, fps);
+        }
     }
 
     /// 同じカメラで分かっている、時計の進み方
@@ -300,9 +372,10 @@ impl Desk {
 fn lanes(show: &Show, plan: &Plan, files: &[File], live: &[(u32, Found)], rev: u64) -> Lanes {
     let id = |p: &PathBuf| files.iter().find(|f| &f.path == p).map(|f| f.id);
     let mut out = Lanes { rev, ..Default::default() };
-    for (&cam, c) in plan.angles.iter().filter(|(c, _)| **c != plan.program) {
+    let bare = show.bare();
+    for &cam in show.cameras.keys() {
         let mut bars: Vec<Bar> = vec![];
-        for p in &c.pieces {
+        for p in plan.angles.get(&cam).into_iter().flat_map(|a| &a.pieces) {
             let (fill, file) = if p.kind == Kind::Original { (Fill::Original, id(&p.path)) } else { (Fill::Live, None) };
             match bars.last_mut() {
                 Some(l) if l.b == p.start && l.fill == fill && l.file == file => l.b = p.end,
@@ -311,6 +384,15 @@ fn lanes(show: &Show, plan: &Plan, files: &[File], live: &[(u32, Found)], rev: u
         }
         for (n, f) in live.iter().filter(|(_, f)| f.status == Status::Undecided && f.camera == Some(cam)) {
             let (a, b) = span(f, show);
+            if bare {
+                // ISO収録の帯が無いので、仮の位置にそのまま置く
+                let (a, b) = (a.max(0), b.min(show.total));
+                if a < b && bars.iter().all(|x| x.b <= a || b <= x.a) {
+                    bars.push(Bar { a, b, fill: Fill::Undecided, file: Some(*n) });
+                    bars.sort_by_key(|x| x.a);
+                }
+                continue;
+            }
             bars = bars
                 .into_iter()
                 .flat_map(|x| {

@@ -16,6 +16,8 @@ export type Show = Rate & {
   name: string;
   root: string;
   drop: boolean;
+  /** ISO収録が無く、PGM収録だけを手がかりにしている */
+  bare: boolean;
   origin: number;
   total: number;
   width: number;
@@ -64,7 +66,7 @@ export type SendProblem =
   | { why: "cannot_open"; files: string[] }
   | { why: "failed"; project: string; detail: Text };
 
-export type Trouble = { kind: "show" | "prepare" | "export" | "project"; detail: Text } | { kind: "update" | "newest"; detail: string } | { kind: "empty" } | { kind: "send"; detail: SendProblem };
+export type Trouble = { kind: "show" | "prepare" | "cuts" | "export" | "project"; detail: Text } | { kind: "update" | "newest"; detail: string } | { kind: "empty" } | { kind: "send"; detail: SendProblem };
 
 export type View = {
   rev: number;
@@ -79,6 +81,8 @@ export type View = {
   job: { file: number | null; part: number } | null;
   paused: boolean;
   ready: boolean;
+  /** カットをまだ見つけ終えていない（PGM収録だけのとき） */
+  cutting: boolean;
   davinci: DaVinci | null;
   sending: Step | null;
   sent: { project: string; timeline: string } | null;
@@ -100,7 +104,7 @@ export type Shot = { key: string; frame: number; name: string; time: string; liv
 export type Pair = { left: Shot | null; right: Shot | null };
 export type To = "open" | "new";
 
-const EMPTY: View = { rev: -1, opening: false, held: 0, ask: false, show: null, files: [], lanes: 0, job: null, paused: false, ready: false, davinci: null, sending: null, sent: null, changed: false, trouble: null, update: { version: null, part: null }, project: null, undo: false, redo: false };
+const EMPTY: View = { rev: -1, opening: false, held: 0, ask: false, show: null, files: [], lanes: 0, job: null, paused: false, ready: false, cutting: false, davinci: null, sending: null, sent: null, changed: false, trouble: null, update: { version: null, part: null }, project: null, undo: false, redo: false };
 const NONE: Lanes = { rev: 0, cameras: {}, air: [] };
 
 let view = EMPTY;
@@ -116,6 +120,7 @@ const ring = () => ears.forEach((f) => f());
 function take(v: View) {
   if (v.rev < view.rev) return;
   view = v;
+  speak(lang, v.show?.bare ?? false);
   if (v.lanes !== lanes.rev) {
     void invoke<Lanes>("lanes").then((l) => {
       if (l.rev >= lanes.rev || l.rev === view.lanes) {
@@ -167,7 +172,8 @@ export const useLang = () => useSyncExternalStore(on, () => lang);
 const say = (name: string, args?: Record<string, unknown>) => void invoke(name, args);
 
 export const api = {
-  put: (paths: string[]) => paths.length > 0 && say("put", { paths }),
+  /** left は「スイッチャーの収録」の枠に入れたとき。動画なら、PGM収録とみなす */
+  put: (paths: string[], left = false) => paths.length > 0 && say("put", { paths, left }),
   answer: (go: boolean) => say("answer", { go }),
   remove: (id: number) => say("remove", { id }),
   relocate: (id: number, path: string) => say("relocate", { id, path }),

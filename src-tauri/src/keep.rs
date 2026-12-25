@@ -1,7 +1,7 @@
 //! 合わせた結果の控え。アプリの保存場所に置き、素材のフォルダには何も書かない。
 //!
 //! 同じ本番に同じ素材を入れたら、合わせ直さずに前の答えを使う。
-use crate::desk::{File, State};
+use crate::desk::{Bring, Cuts, File, State};
 use engine::show::Show;
 use engine::matching::Found;
 use serde::{Deserialize, Serialize};
@@ -37,6 +37,9 @@ struct Book {
     logic: u32,
     show: Option<Stamp>,
     files: BTreeMap<PathBuf, Entry>,
+    /// PGM収録だけのときに、映像から見つけたカット
+    #[serde(default)]
+    cuts: Vec<Cuts>,
 }
 
 /// 控え帳1冊。本番1つにつき1冊
@@ -65,7 +68,8 @@ pub fn read<T: for<'a> Deserialize<'a>>(from: &Path) -> Option<T> {
 
 impl Keep {
     pub fn open(dir: &Path, show: &Show) -> Keep {
-        let record = show.root.join(format!("{}.drp", show.name));
+        // 切り替えの記録か、PGM収録のファイル。替わっていたら、前の答えは使わない
+        let record = if show.bare() { show.root.clone() } else { show.root.join(format!("{}.drp", show.name)) };
         let file = dir.join("results").join(tag(&record) + ".json");
         let now = stamp(&record);
         let book = read::<Book>(&file).filter(|b| b.logic == LOGIC && b.show == now).unwrap_or_default();
@@ -84,9 +88,16 @@ impl Keep {
         true
     }
 
-    pub fn save(&mut self, files: &[File]) {
+    pub fn cuts(&self) -> Vec<Cuts> {
+        self.book.cuts.clone()
+    }
+
+    pub fn save(&mut self, files: &[File], cuts: &[Cuts]) {
         let Some(file) = &self.file else { return };
-        let mut new = false;
+        let mut new = self.book.cuts != cuts;
+        if new {
+            self.book.cuts = cuts.to_vec();
+        }
         for f in files.iter().filter(|f| f.state == State::Done) {
             let (Some(found), Some(stamp)) = (&f.found, stamp(&f.path)) else { continue };
             let e = Entry { stamp, found: found.clone(), shift: f.shift, used: f.used };
@@ -106,11 +117,12 @@ impl Keep {
 pub struct Reopen(pub PathBuf);
 
 impl Reopen {
-    pub fn write(&self, paths: &[PathBuf]) {
-        write(&self.0, &paths);
+    pub fn write(&self, all: &Bring) {
+        write(&self.0, all);
     }
-    pub fn take(&self) -> Vec<PathBuf> {
-        let v = read(&self.0).unwrap_or_default();
+    pub fn take(&self) -> Bring {
+        // 0.1.0 は、場所だけを並べて書いていた
+        let v = read(&self.0).or_else(|| Some(Bring { program: None, paths: read(&self.0)? })).unwrap_or_default();
         let _ = std::fs::remove_file(&self.0);
         v
     }

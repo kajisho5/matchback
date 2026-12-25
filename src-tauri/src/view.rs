@@ -21,6 +21,8 @@ pub struct View {
     pub paused: bool,
     /// PGM収録の音声を聞き終えた
     pub ready: bool,
+    /// カットをまだ見つけ終えていない（PGM収録だけのとき）
+    pub cutting: bool,
     pub davinci: Option<Now>,
     pub sending: Option<Step>,
     pub sent: Option<Sent>,
@@ -48,6 +50,8 @@ pub struct ShowView {
     pub num: i64,
     pub den: i64,
     pub drop: bool,
+    /// ISO収録が無く、PGM収録だけを手がかりにしている
+    pub bare: bool,
     /// 頭のタイムコード（フレーム）
     pub origin: i64,
     pub total: i64,
@@ -113,6 +117,7 @@ pub fn view(d: &Desk) -> View {
         num: s.clock.rate.num,
         den: s.clock.rate.den,
         drop: s.clock.drop,
+        bare: s.bare(),
         origin: s.origin,
         total: s.total,
         width: s.size().0,
@@ -134,6 +139,7 @@ pub fn view(d: &Desk) -> View {
         job: d.job,
         paused: d.paused,
         ready: d.ready,
+        cutting: d.uncut().is_some(),
         davinci: d.davinci.clone(),
         sending: d.sending,
         sent: d.sent.clone(),

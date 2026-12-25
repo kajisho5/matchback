@@ -6,7 +6,7 @@ use crate::trouble::{Result, Trouble};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::io::Read;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -257,23 +257,7 @@ impl Album {
         if let Some(p) = self.seen.lock().unwrap().get(&key) {
             return Ok(p.clone());
         }
-        let look = if split { format!("separatefields,{CROP},{SMALL}") } else { small(m) };
-        let read = |hw: &[&str]| -> Result<Vec<u8>> {
-            let mut c = ffmpeg();
-            c.args(hw).args(["-threads", "2"]);
-            let cut = open_at(&mut c, m, first);
-            c.args(["-map", "0:v:0", "-frames:v", &(skip + count).to_string(), "-fps_mode", "passthrough"]);
-            c.args(["-vf", &format!("{cut}{look}"), "-f", "rawvideo", "-"]);
-            read_all(c, stop)
-        };
-        let hw = fast(m);
-        let mut out = read(hw)?;
-        if out.is_empty() && !hw.is_empty() {
-            out = read(&[])?;
-        }
-        out.drain(..(skip as usize * PIX).min(out.len()));
-        out.truncate(out.len() / PIX * PIX);
-        let out = Arc::new(out);
+        let out = Arc::new(grab(m, first, count, skip, split, stop)?);
         let mut seen = self.seen.lock().unwrap();
         if seen.len() > 1500 {
             seen.clear();
@@ -284,25 +268,93 @@ impl Album {
 
     /// 全編を、間を飛ばしながら小さい白黒で読む。step フレームごとに1枚。
     pub fn skim(&self, m: &Media, step: i64, stop: &Stop, mut each: impl FnMut(f32)) -> Result<Vec<u8>> {
-        let mut c = ffmpeg();
-        c.args(fast(m)).arg("-i").arg(&m.path);
-        c.args(["-map", "0:v:0", "-fps_mode", "passthrough"]);
-        c.args(["-vf", &format!("framestep={step},{}", small(m)), "-f", "rawvideo", "-"]);
-        let mut run = Running::start(c)?;
         let mut out = Vec::new();
-        let mut buf = vec![0u8; PIX * 32];
         let total = (m.frames / step).max(1) as f32;
-        loop {
-            stop.check()?;
-            let n = run.out().read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            out.extend_from_slice(&buf[..n]);
+        stream(m, step, stop, |p| {
+            out.extend_from_slice(p);
             each((out.len() / PIX) as f32 / total);
-        }
-        run.finish()?;
-        out.truncate(out.len() / PIX * PIX);
+        })?;
         Ok(out)
     }
+}
+
+/// 全編を頭から小さい白黒で読み、何枚かずつ `each` に渡す。長い素材でも、ためずに済む。
+pub fn stream(m: &Media, step: i64, stop: &Stop, mut each: impl FnMut(&[u8])) -> Result<()> {
+    let mut c = ffmpeg();
+    c.args(fast(m)).arg("-i").arg(&m.path);
+    c.args(["-map", "0:v:0", "-fps_mode", "passthrough"]);
+    let step = if step > 1 { format!("framestep={step},") } else { String::new() };
+    c.args(["-vf", &format!("{step}{}", small(m)), "-f", "rawvideo", "-"]);
+    let mut run = Running::start(c)?;
+    let mut buf = vec![0u8; PIX * 32];
+    loop {
+        stop.check()?;
+        let n = fill(run.out(), &mut buf)?;
+        each(&buf[..n / PIX * PIX]);
+        if n < buf.len() {
+            break;
+        }
+    }
+    run.finish()
+}
+
+/// キーフレーム（ほかのフレームに頼らず開けるフレーム）だけを、全編から小さい白黒で抜き出す。(何フレーム目か, 絵)。
+///
+/// 間のフレームは読みもしないので、長い素材でも、1枚ずつ頭出しするよりずっと速い。
+/// どのフレームもキーフレームの形式（ProResなど）では、全編を読むことになるので None を返す。
+pub fn keys(m: &Media, stop: &Stop) -> Result<Option<(Vec<i64>, Vec<u8>)>> {
+    let dense = match crate::mp4::index(&m.path) {
+        Some(i) => i.key.iter().filter(|k| **k).count() * 3 > i.key.len(),
+        // 索引の無い形式は、間のフレームを読み飛ばせない
+        None => return Ok(None),
+    };
+    if dense {
+        return Ok(None);
+    }
+    let mut c = ffmpeg();
+    c.args(["-discard:v", "nokey", "-skip_frame", "nokey", "-i"]).arg(&m.path);
+    // 何フレーム目かは、フレームの時刻を文字で出させて求める
+    let say = "metadata=mode=add:key=k:value=1,metadata=mode=print:file='pipe\\:2'";
+    c.args(["-map", "0:v:0", "-fps_mode", "passthrough", "-vf", &format!("{say},{}", small(m)), "-f", "rawvideo", "-"]);
+    let mut run = Running::with(c, usize::MAX)?;
+    let mut pic = Vec::new();
+    let mut buf = vec![0u8; PIX * 32];
+    loop {
+        stop.check()?;
+        let n = fill(run.out(), &mut buf)?;
+        pic.extend_from_slice(&buf[..n]);
+        if n < buf.len() {
+            break;
+        }
+    }
+    let said = run.words()?;
+    let at: Vec<i64> = said.split("pts_time:").skip(1).filter_map(|s| s.split_whitespace().next()?.parse::<f64>().ok()).map(|t| ((t - m.lead) * m.rate.fps()).round() as i64).collect();
+    // 絵の数と時刻の数が合わなければ、どの絵がどのフレームか分からない
+    Ok((at.len() == pic.len() / PIX && at.len() > 1 && at.is_sorted()).then_some((at, pic)))
+}
+
+/// first フレーム目から count フレームを、控えを取らずに小さい白黒で読む。長い区間に使う。
+pub fn run_of(m: &Media, first: i64, count: i64, stop: &Stop) -> Result<Vec<u8>> {
+    let count = count.min(m.frames - first.max(0));
+    if count <= 0 { Ok(vec![]) } else { grab(m, first.max(0), count, 0, false, stop) }
+}
+
+fn grab(m: &Media, first: i64, count: i64, skip: i64, split: bool, stop: &Stop) -> Result<Vec<u8>> {
+    let look = if split { format!("separatefields,{CROP},{SMALL}") } else { small(m) };
+    let read = |hw: &[&str]| -> Result<Vec<u8>> {
+        let mut c = ffmpeg();
+        c.args(hw).args(["-threads", "2"]);
+        let cut = open_at(&mut c, m, first);
+        c.args(["-map", "0:v:0", "-frames:v", &(skip + count).to_string(), "-fps_mode", "passthrough"]);
+        c.args(["-vf", &format!("{cut}{look}"), "-f", "rawvideo", "-"]);
+        read_all(c, stop)
+    };
+    let hw = fast(m);
+    let mut out = read(hw)?;
+    if out.is_empty() && !hw.is_empty() {
+        out = read(&[])?;
+    }
+    out.drain(..(skip as usize * PIX).min(out.len()));
+    out.truncate(out.len() / PIX * PIX);
+    Ok(out)
 }

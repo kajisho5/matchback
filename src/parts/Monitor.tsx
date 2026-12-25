@@ -197,7 +197,7 @@ export function Monitor({ view, sel, k, seek, jump, halt, cut, cue, pair, setPai
           ) : (
             ready && !pair.right && <Cover room={wipe ? w - x : w} title={nothing} find={file?.span ? find : undefined} press={toggle} />
           )}
-          {wipe && <Label side="left" room={x} shot={pair.left && { ...pair.left, name: sel.kind === "air" ? "PGM" : "ISO", time: clock.tc(show.origin + k) }} press={() => choose({ kind: "air" })} />}
+          {wipe && <Label side="left" room={x} shot={pair.left && { ...pair.left, name: pair.left.key[0] === "p" ? "PGM" : "ISO", time: clock.tc(show.origin + k) }} press={() => choose({ kind: "air" })} />}
           <Label side="right" room={wipe ? w - x : w} shot={waiting ? null : pair.right && (pair.right.live ? { ...pair.right, name: pair.right.key[0] === "p" ? "PGM" : say.still } : pair.right)} press={() => from(pair.right)} />
           {wipe && <Edge x={x} w={w} h={h} bad={bad} move={setSplit} />}
         </div>

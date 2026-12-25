@@ -5,7 +5,7 @@
   let total = 0;
   for (const [n] of CUTS) (cuts.push(total), (total += n));
   const rate = { num: 60000, den: 1001 };
-  const show = { generation: 1, name: "架空の公演", root: "/Volumes/SSD_A/架空の公演", ...rate, drop: true, origin: 3032976, total, width: 1920, height: 1080, cameras: [1, 2, 3, 4, 5].map((n) => ({ n, name: `Camera ${n}` })), cuts, shots: CUTS.map((c) => c[1]), sound: true, notes: [{ ja: "ISO収録に、読み込めないファイルがあります：架空の公演 CAM 3 02.mp4", en: "Some files of the ISO recording can't be read: 架空の公演 CAM 3 02.mp4" }] };
+  const show = { generation: 1, name: "架空の公演", root: "/Volumes/SSD_A/架空の公演", ...rate, drop: true, bare: false, origin: 3032976, total, width: 1920, height: 1080, cameras: [1, 2, 3, 4, 5].map((n) => ({ n, name: `Camera ${n}` })), cuts, shots: CUTS.map((c) => c[1]), sound: true, notes: [{ ja: "ISO収録に、読み込めないファイルがあります：架空の公演 CAM 3 02.mp4", en: "Some files of the ISO recording can't be read: 架空の公演 CAM 3 02.mp4" }] };
   const info = { width: 1920, height: 1080, ...rate, seconds: 150, sound: true, uneven: false, interlaced: false, tc: null };
   const file = (id, name, camera, state, span, more = {}) => ({ id, name, path: `/Volumes/SSD_A/カメラ素材/${name}`, camera, state, note: { ja: "", en: "" }, used: true, info, span, shift: 0, points: 14, worst: 0.4, drift: -1.7, slips: [1, 0], overlap: 0, ...more });
   const files = [
@@ -18,7 +18,7 @@
   const undecided = file(6, "C0003.MP4", 2, "undecided", [5300, 8000], { note: { ja: "映像が一致する位置が見つかりませんでした。", en: "No position with matching picture was found." }, points: 0, drift: null });
   const broken = [file(7, "GOPR0007.MP4", null, "failed", null, { info: null, note: { ja: "映像が入っていません。", en: "There is no video in this file." } }), file(8, "C0009.MP4", null, "gone", null, { info: null })];
   const open = { state: "open", version: "21", project: "冬の公演 編集", fps: "59.94", rendering: false };
-  const base = { rev: 1, opening: false, held: 0, ask: false, project: { path: "/Users/編集/冬の公演.matchback", dirty: true }, undo: true, redo: true, show, files, lanes: 1, job: null, paused: false, ready: true, davinci: open, sending: null, sent: null, changed: false, trouble: null, update: { version: null, part: null } };
+  const base = { rev: 1, opening: false, held: 0, ask: false, project: { path: "/Users/編集/冬の公演.matchback", dirty: true }, undo: true, redo: true, show, files, lanes: 1, job: null, paused: false, ready: true, cutting: false, davinci: open, sending: null, sent: null, changed: false, trouble: null, update: { version: null, part: null } };
   /** 確かめる場面 */
   const SCENES = {
     最初: { show: null, files: [], project: null },
@@ -37,9 +37,19 @@
     動画が無い: { show: null, files: [], project: null, trouble: { kind: "empty" } },
     最新: { trouble: { kind: "newest", detail: "0.1.0" } },
     別の物を開く: { ask: true },
+    PGMだけの検出中: { cutting: true, job: { file: null, part: 0.6 }, project: null },
+    PGMだけの一時停止: { cutting: true, paused: true, project: null },
+    PGMだけ: {},
+    カットの失敗: { trouble: { kind: "cuts", detail: { ja: "処理が途中で止まりました。", en: "The process stopped partway." } } },
   };
   const asked = new URLSearchParams(location.search);
   const v = { ...base, ...SCENES[asked.get("scene")] };
+  // ISO収録が無く、PGM収録だけのとき
+  const bare = asked.get("scene")?.startsWith("PGMだけ") ?? false;
+  if (bare) {
+    Object.assign(show, { bare, root: "/Volumes/SSD_A/PGM_REC_001.mov", cameras: show.cameras.slice(0, 4), notes: [], shots: CUTS.map((c, i) => (i === 5 || i === 16 ? null : c[1])) });
+    if (v.cutting) [show.cuts, show.shots] = [cuts.slice(0, 16), show.shots.slice(0, 16)];
+  }
   const recents = [
     { name: "冬の公演", root: "/Volumes/SSD_A/架空の公演", place: "/Users/編集/冬の公演.matchback", clips: 5, at: 1798000000, here: true },
     { name: "架空フォーラム 2日目", root: "/Volumes/SSD_B/架空フォーラム 2日目", place: "/Volumes/SSD_B/架空フォーラム 2日目", clips: 12, at: 1797800000, here: true },
@@ -50,22 +60,22 @@
     const out = [];
     let at = 0;
     for (const [a, b, f] of mine) {
-      if (a > at) out.push({ a: at, b: a, fill: "live", file: null });
+      if (a > at && !bare) out.push({ a: at, b: a, fill: "live", file: null });
       out.push({ a, b, fill: f.state === "undecided" ? "undecided" : "original", file: f.id });
       at = b;
     }
-    if (at < total) out.push({ a: at, b: total, fill: "live", file: null });
+    if (at < total && !bare) out.push({ a: at, b: total, fill: "live", file: null });
     return out;
   };
   const cameras = Object.fromEntries(show.cameras.map((c) => [c.n, bars(c.n)]));
-  const air = CUTS.flatMap(([n, cam], i) => cameras[cam].filter((b) => b.b > cuts[i] && b.a < cuts[i] + n).map((b) => ({ a: Math.max(b.a, cuts[i]), b: Math.min(b.b, cuts[i] + n), fill: b.fill, file: null })));
+  const air = bare ? show.cuts.map((a, i) => ({ a, b: show.cuts[i + 1] ?? (v.cutting ? cuts[16] : total), fill: show.shots[i] ? "original" : "live", file: null })) : CUTS.flatMap(([n, cam], i) => cameras[cam].filter((b) => b.b > cuts[i] && b.a < cuts[i] + n).map((b) => ({ a: Math.max(b.a, cuts[i]), b: Math.min(b.b, cuts[i] + n), fill: b.fill, file: null })));
   const shot = (key, frame, name, live) => ({ key, frame, name, time: "00:00:15;03", live });
   const pair = ({ sel, k }) => {
     const cam = sel.kind === "camera" ? sel.n : show.shots[cuts.findLastIndex((c) => c <= k)];
     const f = sel.kind === "file" ? v.files.find((x) => x.id === sel.id) : v.files.find((x) => x.camera === cam && x.state === "matched" && x.span[0] <= k && k < x.span[1]);
     const there = f && f.span && f.span[0] <= k && k < f.span[1];
-    const left = shot(sel.kind === "air" ? "p0" : `i${cam}-0`, k, "収録", true);
-    return { left, right: there ? shot(`f${f.id}`, k, f.name, false) : sel.kind === "file" ? null : shot(`i${cam}-0`, k, "収録", true) };
+    const left = shot(bare || sel.kind === "air" ? "p0" : `i${cam}-0`, k, "収録", true);
+    return { left, right: there ? shot(`f${f.id}`, k, f.name, false) : sel.kind === "file" ? null : shot(bare ? "p0" : `i${cam}-0`, k, "収録", true) };
   };
   const wave = new Uint8Array(Math.ceil((total * rate.den) / rate.num) * 50).map((_, i) => 60 + 50 * Math.abs(Math.sin(i / 30)));
   const back = new Map();

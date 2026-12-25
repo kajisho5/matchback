@@ -26,15 +26,19 @@ export const en: Words = {
 
   next: {
     mark: { next: "Next", working: "Working", done: "Done" },
-    opening: "Reading the ISO recording.",
-    recording: (held) => `Add the ISO recording folder.${held ? ` ${many(held, "original clip")} waiting.` : ""}`,
+    opening: "Reading the recording.",
+    recording: (held) => `Add the switcher recording.${held ? ` ${many(held, "original clip")} waiting.` : ""}`,
     originals: "Add the camera originals.",
     unusable: "None of these originals can be used. Add the camera originals.",
     choose: "Choose Folder…",
+    choosePgm: "Choose PGM File…",
     paused: (n) => `Sync is paused. ${many(n, "clip")} left.`,
     resume: "Resume",
     pause: "Pause",
     audio: "Analyzing the PGM audio.",
+    cutting: "Finding the cuts by comparing PGM with the originals.",
+    cutPaused: "Finding cuts is paused.",
+    waitCuts: "Available once the cuts are found",
     reading: "Reading the originals.",
     syncing: (name, i, n) => `Syncing ${name}${n > 1 ? ` (${i} of ${n})` : ""}.`,
     checking: (name) => `Checking the position of ${name} against the picture.`,
@@ -166,6 +170,7 @@ export const en: Words = {
     reveal: MAC ? "Show in Finder" : "Show in Explorer",
     revealShow: MAC ? "Show the ISO recording in Finder" : "Show the ISO recording in Explorer",
     camera: "Camera",
+    newCamera: (n) => `Camera ${n} (new)`,
     cameras: "Cameras",
     choose: "Choose a camera",
     auto: "Identified from the picture",
@@ -224,18 +229,20 @@ export const en: Words = {
   },
 
   start: {
-    left: "ISO recording",
-    leftHead: "Drop the ISO recording folder",
-    leftHint: "Use the top folder that the switcher made.",
+    left: "Switcher recording",
+    leftHead: "Drop the switcher recording",
+    leftHint: "The ISO recording folder or, without one, the PGM file.",
     right: "Camera originals",
     rightHead: "Drop the clips from every camera",
     rightHint: "No renaming needed. Cameras are identified for you.",
     heldHead: (n) => `${many(n, "clip")} received`,
-    heldHint: "Sync starts when you add the ISO recording folder. You can keep adding originals.",
+    heldHint: "Sync starts when you add the switcher recording. You can keep adding originals.",
     press: "Click to choose a folder",
-    models: "Supported: ATEM switchers with ISO recording",
+    pressPgm: "Click to choose the PGM recording file",
+    models: "ISO recording: ATEM    PGM recording: any switcher",
+    only: "Without one",
     show: "Event name",
-    this: "This folder",
+    this: "With an ISO recording",
     drp: "Switching data",
     pgm: "PGM recording",
     iso: "ISO recording of each camera",
@@ -274,8 +281,9 @@ export const en: Words = {
     failed: "The timeline could not be sent to DaVinci",
     failedBody: (p) => `It was being sent to “${p}”. Anything created partway has been removed.`,
     answer: (s) => `DaVinci said: ${s}`,
-    show: "The ISO recording can't be read",
+    show: "The recording can't be read",
     prepare: "Sync could not start",
+    cuts: "The cuts couldn't be found",
     empty: "No video files were found",
     emptyBody: "Supported files include MOV, MP4, MXF, MTS, MKV and AVI.",
     project: "Project file error",
@@ -344,12 +352,13 @@ export const en: Words = {
     roles: { hide: "Hide matchback", hideothers: "Hide Others", showall: "Show All", cut: "Cut", copy: "Copy", paste: "Paste", selectall: "Select All", closewindow: "Close Window", minimize: "Minimize", maximize: "Zoom", fullscreen: "Enter Full Screen" },
     none: "None",
     edited: "Edited",
-    why: { show: "Available once an ISO recording is added", clip: "Select a clip first", sync: "Available once an original is synced", undo: "Nothing to undo", redo: "Nothing to redo" },
+    why: { show: "Available once a switcher recording is added", clip: "Select a clip first", sync: "Available once an original is synced", undo: "Nothing to undo", redo: "Nothing to redo" },
   },
 
   pick: {
     folder: "Choose a folder",
     files: "Choose video files",
+    pgm: "Choose the PGM recording",
     video: "Video",
     relink: "Relink the clip",
     export: "Export",
@@ -387,7 +396,7 @@ export const en: Words = {
     window: {
       next: "The one thing to do now",
       media: "The clips you added and their status",
-      monitor: "ISO on the left, original on the right",
+      monitor: "Switcher on the left, original on the right",
       props: "Details and settings of what is selected",
       timeline: "PGM and a track for each camera",
       status: "How much has been replaced",
@@ -397,10 +406,10 @@ export const en: Words = {
         id: "start",
         title: "Getting Started",
         blocks: [
-          { p: "matchback replaces a switcher's ISO recording with the originals recorded inside your cameras. The switching stays as it was, and you get a multicam timeline for DaVinci Resolve or Premiere Pro." },
+          { p: "matchback replaces a switcher's ISO recording with the originals recorded inside your cameras. The switching stays as it was, and you get a multicam timeline for DaVinci Resolve or Premiere Pro. Without an ISO recording, it works from the PGM recording." },
           {
             steps: [
-              ["Add the ISO recording", "Drop the folder that the switcher made onto the window. Use the top folder."],
+              ["Add the switcher recording", "For an ISO recording, drop the top folder that the switcher made onto the left side. Without one, drop the PGM recording file."],
               ["Add the camera originals", "Drop the clips from every camera at once. There is no need to rename them or sort them by camera."],
               ["Wait for the sync", "matchback works out which camera each clip came from and syncs it to the frame. The top line shows the progress."],
               ["Pass it to your editing software", "Press Send to DaVinci. For Premiere Pro and the free version of DaVinci Resolve, export a file."],
@@ -417,7 +426,7 @@ export const en: Words = {
           {
             colors: [
               ["original", "Replaced with the camera original"],
-              ["live", "Still on the ISO recording"],
+              ["live", "Still on the ISO or PGM recording"],
               ["warn", "Needs your review"],
             ],
           },
@@ -438,6 +447,17 @@ export const en: Words = {
         ],
       },
       {
+        id: "pgm",
+        title: "Using Only a PGM Recording",
+        blocks: [
+          { p: "Without an ISO recording, drop the PGM recording file on the left side. It can come from any switcher or recorder." },
+          { p: "After the sync, matchback compares the PGM picture with the originals to find each cut and its camera. Cameras are numbered in the order of your folders and file names. If a number is wrong, change it under Camera on the right." },
+          { p: "Some parts keep the PGM picture. Press “On PGM” at the bottom to step through them." },
+          { p: "These are dissolves and wipes, PinP, parts with titles on top, times with no original, and angles too similar to tell apart." },
+          { note: "A camera that never went out on PGM can't be checked by picture, so it is marked “Review”." },
+        ],
+      },
+      {
         id: "review",
         title: "When a Clip Needs Review",
         blocks: [
@@ -449,7 +469,7 @@ export const en: Words = {
               ["Set the position", "When the two halves of the picture join up, press Set This Position."],
             ],
           },
-          { p: "If you send without checking, that part stays on the ISO recording. To leave a clip out, turn off “Use this clip”." },
+          { p: "If you send without checking, that part stays on the ISO or PGM recording. To leave a clip out, turn off “Use this clip”." },
         ],
       },
       {
@@ -475,10 +495,11 @@ export const en: Words = {
         blocks: [
           {
             table: [
-              ["Switchers", "ATEM ISO recordings (models that save a .drp file in the recording folder)"],
+              ["ISO recordings", "ATEM (models that save a .drp file in the recording folder)"],
+              ["PGM recordings", "Any switcher or recorder, in the files and codecs below"],
               ["Files", "MOV, MP4, MXF, MTS/M2TS (AVCHD), MKV, AVI"],
               ["Codecs", "H.264, HEVC, ProRes, DNxHD/DNxHR, XAVC, MPEG-2 and others, including 10-bit and 4:2:2"],
-              ["Frame rates", "23.98 to 60p, 50i and 59.94i. They can differ from the ISO recording"],
+              ["Frame rates", "23.98 to 60p, 50i and 59.94i. They can differ from the switcher recording"],
               ["Not supported", "Blackmagic RAW, REDCODE RAW, ProRes RAW and other camera RAW. Export them to MOV first"],
             ],
           },

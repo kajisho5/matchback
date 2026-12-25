@@ -2,7 +2,7 @@
 import type { File, View } from "./api";
 import { said, t } from "./words";
 
-export type Do = "pick" | "pause" | "resume" | "decide" | "drop" | "relocate" | "send" | "send-anyway" | "to-new" | "to-open" | "stop" | "premiere" | "fcpxml";
+export type Do = "pick" | "pick-pgm" | "pause" | "resume" | "decide" | "drop" | "relocate" | "send" | "send-anyway" | "to-new" | "to-open" | "stop" | "premiere" | "fcpxml";
 /** why は、まだ押せない理由。あるものは灰色になる */
 export type Button = { act: Do; label: string; go?: boolean; why?: string };
 export type Next = { mark: "next" | "working" | "done"; text: string; part?: number | null; file?: number; buttons: Button[]; far: Button[] };
@@ -18,7 +18,7 @@ const pick = (): Button => ({ act: "pick", label: t.next.choose, go: true });
 export function next(v: View, to: "open" | "new", chosen: number | null): Next {
   const w = t.next;
   if (v.opening) return { mark: "working", text: w.opening, buttons: [], far: [] };
-  if (!v.show) return { mark: "next", text: w.recording(v.held), buttons: [pick()], far: [] };
+  if (!v.show) return { mark: "next", text: w.recording(v.held), buttons: [pick(), { act: "pick-pgm", label: w.choosePgm }], far: [] };
   // 読み込みの途中で止めると中身が欠けるので、そこだけは待ってもらう
   if (v.sending) return { mark: "working", text: w.step[v.sending], part: null, buttons: v.sending === "loading" ? [] : [{ act: "stop", label: t.cancel }], far: [] };
 
@@ -27,10 +27,15 @@ export function next(v: View, to: "open" | "new", chosen: number | null): Next {
   const gone = v.files.find((f) => f.used && f.state === "gone");
   if (used.length === 0 && !gone) return { mark: "next", text: v.files.length === 0 ? w.originals : w.unusable, buttons: [pick()], far: [] };
   if (v.paused && left.length > 0) return { mark: "next", text: w.paused(left.length), buttons: [{ act: "resume", label: w.resume, go: true }], far: [send(v, w.waitRest)] };
-  if (left.length > 0 || v.job) {
+  if (left.length > 0 || (v.job && !v.cutting)) {
     const now = v.job && v.files.find((f) => f.id === v.job?.file);
     const text = !v.ready ? w.audio : !now ? w.reading : now.state === "working" ? w.syncing(now.name, used.length - left.length + 1, used.length) : w.checking(now.name);
     return { mark: "working", text, part: v.job?.part ?? null, file: now?.id, buttons: [{ act: "pause", label: w.pause }], far: [send(v, w.waitAll)] };
+  }
+  // 位置の決まった素材だけで、先にカットを見つける。要確認の素材は、そのあとで聞く
+  if (v.cutting) {
+    if (v.paused) return { mark: "next", text: w.cutPaused, buttons: [{ act: "resume", label: w.resume, go: true }], far: [send(v, w.waitCuts)] };
+    return { mark: "working", text: w.cutting, part: v.job?.part ?? 0, buttons: [{ act: "pause", label: w.pause }], far: [send(v, w.waitCuts)] };
   }
   if (gone) return { mark: "next", text: w.offline(gone.name), file: gone.id, buttons: [{ act: "relocate", label: w.relink, go: true }, { act: "drop", label: w.skip }], far: used.some(settled) ? [send(v)] : [] };
 

@@ -3,17 +3,18 @@ import type { Recent } from "../api";
 import { Icon, type IconName } from "../icons";
 import { lang, t } from "../words";
 
-type Row = { icon: IconName; deep: number; name: string; note?: string; kind?: "drop" | "head"; color?: string };
+/** pick があれば、そこから次の pick までを、まとめて押せる */
+type Row = { icon: IconName; deep: number; name: string; note?: string; kind?: "drop" | "head"; color?: string; pick?: () => void; hint?: string };
 
 /** 何も入っていないときの画面。どのフォルダを入れるかを、中身の見本で示す */
-export function Start({ over, held, recents, pick, open, clear }: { over: boolean; held: number; recents: Recent[]; pick: () => void; open: (r: Recent) => void; clear: () => void }) {
+export function Start({ over, held, recents, pick, open, clear }: { over: boolean; held: number; recents: Recent[]; pick: (folder: boolean, left: boolean) => void; open: (r: Recent) => void; clear: () => void }) {
   const w = t.start;
   const left: Row[] = [
-    { icon: "folder", deep: 0, name: w.show, note: w.this, kind: "drop", color: "text-yellow" },
+    { icon: "folder", deep: 0, name: w.show, note: w.this, kind: "drop", color: "text-yellow", pick: () => pick(true, true), hint: w.press },
     { icon: "doc", deep: 1, name: `${w.show}.drp`, note: w.drp },
     { icon: "video", deep: 1, name: `${w.show} 01.mp4`, note: w.pgm },
     { icon: "folder", deep: 1, name: "Video ISO Files", note: w.iso },
-    { icon: "folder", deep: 1, name: "Audio Source Files", note: w.audio },
+    { icon: "video", deep: 0, name: "PGM_REC_001.mov", note: w.only, kind: "drop", color: "text-yellow", pick: () => pick(false, true), hint: w.pressPgm },
   ];
   const right: Row[] = [
     { icon: "folder", deep: 0, name: t.camera(1), kind: "head" },
@@ -25,8 +26,8 @@ export function Start({ over, held, recents, pick, open, clear }: { over: boolea
   return (
     <>
       <div className="grid min-h-0 flex-1 grid-cols-2 gap-1.5">
-        <Drop tab={w.left} act head={w.leftHead} hint={w.leftHint} rows={left} foot={w.models} pick={pick} />
-        <Drop tab={w.right} act={over || held > 0} head={held ? w.heldHead(held) : w.rightHead} hint={held ? w.heldHint : w.rightHint} rows={right} pick={pick} />
+        <Drop tab={w.left} act head={w.leftHead} hint={w.leftHint} rows={left} foot={w.models} pick={() => pick(true, true)} />
+        <Drop tab={w.right} act={over || held > 0} head={held ? w.heldHead(held) : w.rightHead} hint={held ? w.heldHint : w.rightHint} rows={right} pick={() => pick(true, false)} />
       </div>
       <section className="frame h-[min(300px,30vh)] flex-none" aria-label={recents.length ? w.recents : undefined} aria-hidden={recents.length ? undefined : true}>
         <div className="tabs">
@@ -89,32 +90,57 @@ function Ghost() {
   );
 }
 
-/** 落とす所。押しても、フォルダを選べる */
+/** 落とす所。押しても選べる。行ごとに選ぶ物が違うときは、その行が受け持つ */
 function Drop({ tab, act, head, hint, rows, foot, pick }: { tab: string; act: boolean; head: string; hint: string; rows: Row[]; foot?: string; pick: () => void }) {
+  const line = (r: Row) => (
+    <span key={r.name} className={`flex h-7 w-full items-center gap-2 pr-3 ${r.kind === "drop" ? "chosen" : ""} ${r.kind ? "font-medium" : "text-sub"}`} style={{ paddingLeft: 12 + 24 * r.deep }}>
+      <span className={`inline-flex ${r.color ?? "text-sub"}`}>
+        <Icon n={r.icon} />
+      </span>
+      {r.name}
+      <span className="ml-auto text-[12px] font-normal text-sub">{r.note}</span>
+    </span>
+  );
+  const groups: Row[][] = [];
+  for (const r of rows) {
+    if (r.pick || groups.length === 0) groups.push([r]);
+    else groups[groups.length - 1].push(r);
+  }
   return (
     <section className={`frame ${act ? "act" : ""}`} aria-label={tab}>
       <div className="tabs">
         <div className="tab">{tab}</div>
       </div>
-      <button type="button" className="flex min-h-0 flex-1 flex-col items-center justify-center text-left hover:bg-hover" title={t.start.press} onClick={pick}>
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center hover:bg-hover" title={t.start.press} onClick={pick}>
         <span className="block w-[400px]">
-          <span className="block text-[20px] leading-7 font-semibold">{head}</span>
-          <span className="mt-1 mb-5 block leading-5 text-sub">{hint}</span>
+          <button type="button" className="block w-full text-left">
+            <span className="block text-[20px] leading-7 font-semibold">{head}</span>
+            <span className="mt-1 mb-5 block leading-5 text-sub">{hint}</span>
+          </button>
           <span className="block overflow-hidden rounded-[7px] bg-bar py-1">
-            {rows.map((r) => (
-              <span key={r.name} className={`flex h-7 items-center gap-2 pr-3 ${r.kind === "drop" ? "chosen" : ""} ${r.kind ? "font-medium" : "text-sub"}`} style={{ paddingLeft: 12 + 24 * r.deep }}>
-                <span className={`inline-flex ${r.color ?? "text-sub"}`}>
-                  <Icon n={r.icon} />
-                </span>
-                {r.name}
-                <span className="ml-auto text-[12px] font-normal text-sub">{r.note}</span>
-              </span>
-            ))}
+            {groups.map((g) =>
+              g[0].pick ? (
+                <button
+                  key={g[0].name}
+                  type="button"
+                  className="block w-full text-left hover:bg-hover"
+                  title={g[0].hint}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    g[0].pick?.();
+                  }}
+                >
+                  {g.map(line)}
+                </button>
+              ) : (
+                g.map(line)
+              ),
+            )}
           </span>
           {/* 左右の見出しの高さがそろうように、右にも同じ行を置く */}
-          <span className="hint mt-3 block h-[18px]">{foot}</span>
+          <span className="hint mt-3 block h-[18px] whitespace-pre">{foot}</span>
         </span>
-      </button>
+      </div>
     </section>
   );
 }

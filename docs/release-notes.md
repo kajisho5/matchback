@@ -1,14 +1,15 @@
-最初のバージョンです。 *(English below)*
+ISO収録が無くても、PGM収録のファイルだけで使えるようになりました。 *(English below)*
 
-スイッチャーのISO収録とカメラの元素材を読み込むと、スイッチングを残したまま、映像を元素材に差し替えたマルチカムのタイムラインを作ります。対応しているのは、ATEMのISO収録（ATEM Mini Extreme ISO G2 など、収録フォルダに `.drp` ができる機種）です。
+**新しくできること**
 
-- TCがそろっていなくても、音声と映像でフレーム単位まで同期します。
-- どのカメラの素材かは、自動で判別します。
-- DaVinci Resolve Studioには、ボタン1つで送れます。無料のDaVinci ResolveとPremiere Proには、ファイルで渡せます。
-- 画面は日本語と英語です。
+- **PGM収録だけで使えます。** 左にPGM収録のファイル、右に全カメラの元素材をドロップすると、カットの位置とカメラを映像から検出して、マルチカムのタイムラインを作ります。スイッチャーやレコーダーの機種は問いません。
+- ディゾルブ、ワイプ、PinP、テロップの重なった所、元素材の無い所は、PGMの映像のまま残します。画面の下の「PGMのまま」を押すと、その区間へ順に移動できます。
 
-**Mac**：`matchback_0.1.0_macos.dmg` を開いて、アプリケーションにドラッグしてください。
-**Windows**：`matchback_0.1.0_x64-setup.exe` を開いてください。「WindowsによってPCが保護されました」と出たら、「詳細情報」から「実行」を選びます。
+ATEMのISO収録での使い方は、これまでと同じです。
+
+**Mac**：`matchback_0.2.0_macos.dmg` を開いて、アプリケーションにドラッグしてください。
+**Windows**：`matchback_0.2.0_x64-setup.exe` を開いてください。「WindowsによってPCが保護されました」と出たら、「詳細情報」から「実行」を選びます。
+0.1.0をお使いなら、画面の上に出るボタンでも更新できます。
 
 **まだ確かめていないこと**
 
@@ -20,14 +21,17 @@
 
 ---
 
-The first version. Add a switcher's ISO recording and the originals from your cameras, and get a multicam timeline with the live switching intact, using the originals. Works with ATEM models that save a `.drp` file with their ISO recordings.
+matchback now works without an ISO recording, from just a PGM file.
 
-- Syncs to the frame by audio and picture. No matching timecode needed.
-- Identifies the camera each clip came from.
-- One click sends the timeline to DaVinci Resolve Studio. The free DaVinci Resolve and Premiere Pro take a file.
-- In English and Japanese.
+**New**
 
-**Mac**: open `matchback_0.1.0_macos.dmg` and drag matchback to Applications.
-**Windows**: run `matchback_0.1.0_x64-setup.exe`. If you see “Windows protected your PC”, choose “More info”, then “Run anyway”.
+- **Use only a PGM recording.** Drop the PGM file on the left and the clips from every camera on the right. matchback finds each cut and its camera from the picture and builds the multicam timeline. Any switcher or recorder works.
+- Dissolves, wipes, PinP, parts with titles on top and times with no original keep the PGM picture. Press “On PGM” at the bottom of the window to step through them.
+
+Working from an ATEM ISO recording is the same as before.
+
+**Mac**: open `matchback_0.2.0_macos.dmg` and drag matchback to Applications.
+**Windows**: run `matchback_0.2.0_x64-setup.exe`. If you see “Windows protected your PC”, choose “More info”, then “Run anyway”.
+If you have 0.1.0, you can also update with the button at the top of the window.
 
 **Not tested yet**: recordings from a real switcher and clips from real cameras, sending to DaVinci from a Mac, and importing into Premiere Pro and the free DaVinci Resolve. Try it on a short test shoot before you rely on it. Your files are only read, never changed.

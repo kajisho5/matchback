@@ -128,7 +128,14 @@ pub struct Running {
 }
 
 impl Running {
-    pub fn start(mut c: Command) -> Result<Running> {
+    pub fn start(c: Command) -> Result<Running> {
+        // 困りごとの文は、頭の部分だけあれば足りる
+        Running::with(c, 4000)
+    }
+
+    /// 文字の出力を keep バイトまで取っておく
+    pub fn with(mut c: Command, keep: usize) -> Result<Running> {
+        let most = keep;
         c.stdout(Stdio::piped()).stderr(Stdio::piped());
         let what = Path::new(c.get_program()).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let mut child = c.spawn().map_err(|e| Trouble::Say(text!("{what}を起動できませんでした（{e}）。", "{what} couldn't be started ({e}).")))?;
@@ -145,7 +152,7 @@ impl Running {
                     break;
                 }
                 let mut s = keep.lock().unwrap();
-                if s.len() < 4000 {
+                if s.len() < most {
                     s.push_str(&String::from_utf8_lossy(&buf[..n]));
                 }
             }
@@ -172,16 +179,21 @@ impl Running {
     }
 
     /// 終わるのを待つ。うまくいかなかったら、プログラムが出した文を返す。
-    pub fn finish(mut self) -> Result<()> {
+    pub fn finish(self) -> Result<()> {
+        self.words().map(drop)
+    }
+
+    /// 終わるのを待って、文字の出力を返す
+    pub fn words(mut self) -> Result<String> {
         drop(self.child.stdout.take());
         let status = self.child.wait()?;
         if let Some(r) = self.reader.take() {
             let _ = r.join();
         }
-        if status.success() {
-            return Ok(());
-        }
         let s = self.err.lock().unwrap().trim().to_string();
+        if status.success() {
+            return Ok(s);
+        }
         Err(Trouble::Say(if s.is_empty() { text!("処理が途中で止まりました（{status}）。", "The process stopped partway ({status}).") } else { Text::same(s) }))
     }
 }
