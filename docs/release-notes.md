@@ -1,37 +1,29 @@
-ISO収録が無くても、PGM収録のファイルだけで使えるようになりました。 *(English below)*
+タイムラインの書き出しに進捗率を追加し、PGM音声とアプリの更新処理を修正しました。 *(English below)*
 
-**新しくできること**
+- **書き出し**　DaVinci用のFCPXMLとPremiere用のXMLを書き出すときに、進み具合をパーセントで表示します。素材の同期中とカットの検出中にも、バーの横に進捗率が出ます。
+- **音声**　Macで再生操作と同時に音声出力を開始するようにしました。PGMの左右が別々のモノラル音声に入っているとき、右の音がモニターから抜ける問題を修正しました。分割収録の音声をFCPXMLに配置する位置と、Premiere用XMLでのモノラル音声の参照先も修正しました。
+- **更新**　更新ボタンを押した後の二重の問い合わせをなくしました。通信が止まったときは待ち続けず、更新に失敗した場合は配布ページを開けます。
 
-- **PGM収録だけで使えます。** 左にPGM収録のファイル、右に全カメラの元素材をドロップすると、カットの位置とカメラを映像から検出して、マルチカムのタイムラインを作ります。スイッチャーやレコーダーの機種は問いません。
-- ディゾルブ、ワイプ、PinP、テロップの重なった所、元素材の無い所は、PGMの映像のまま残します。画面の下の「PGMのまま」を押すと、その区間へ順に移動できます。
+**Macで更新できないとき**
 
-ATEMのISO収録での使い方は、これまでと同じです。
+プロジェクトを保存してmatchbackを終了します。`matchback_0.2.1_macos.dmg` を開き、matchbackを「アプリケーション」にドラッグして以前のアプリを置き換えます。ディスクイメージを取り出し、「アプリケーション」から起動してください。AppleシリコンとIntel Macに対応しています。
 
-**Mac**：`matchback_0.2.0_macos.dmg` を開いて、アプリケーションにドラッグしてください。
-**Windows**：`matchback_0.2.0_x64-setup.exe` を開いてください。「WindowsによってPCが保護されました」と出たら、「詳細情報」から「実行」を選びます。
-0.1.0をお使いなら、画面の上に出るボタンでも更新できます。
+**Windows**　`matchback_0.2.1_x64-setup.exe` を開いてください。
 
-**まだ確かめていないこと**
-
-- 本物のスイッチャーの収録と、実際のカメラの素材。いまは、自作した架空の本番で確かめています。
-- MacからDaVinciへの送信（Windowsでは確かめました）。
-- Premiere Proと、無料のDaVinci Resolveでの読み込み。
-
-本番の素材で使う前に、短い試し撮りで一度試してください。元のファイルは読み取るだけで、書き換えません。
+MacからDaVinciへの送信、Premiere Proと無料のDaVinci Resolveでの読み込みは実機で未確認です。本番前に短い収録で映像と音声を確認してください。
 
 ---
 
-matchback now works without an ISO recording, from just a PGM file.
+This update adds timeline export progress and fixes issues with PGM audio and app updates.
 
-**New**
+- **Export** shows a percentage when writing FCPXML for DaVinci or XML for Premiere. Sync and cut detection also show percentages alongside the progress bar.
+- **Audio** now starts with the playback gesture on Mac. The monitor plays both sides when PGM left and right are recorded as separate mono streams. We also corrected audio placement for split recordings in FCPXML and mono channel references in Premiere XML.
+- **Updates** no longer request release information a second time when you click Update. Stalled connections time out, and you can open the releases page if an update fails.
 
-- **Use only a PGM recording.** Drop the PGM file on the left and the clips from every camera on the right. matchback finds each cut and its camera from the picture and builds the multicam timeline. Any switcher or recorder works.
-- Dissolves, wipes, PinP, parts with titles on top and times with no original keep the PGM picture. Press “On PGM” at the bottom of the window to step through them.
+**If you cannot update on Mac**
 
-Working from an ATEM ISO recording is the same as before.
+Save your project and quit matchback. Open `matchback_0.2.1_macos.dmg` and drag matchback into Applications, replacing the previous app. Eject the disk image and launch matchback from Applications. The same download works on Apple silicon and Intel Macs.
 
-**Mac**: open `matchback_0.2.0_macos.dmg` and drag matchback to Applications.
-**Windows**: run `matchback_0.2.0_x64-setup.exe`. If you see “Windows protected your PC”, choose “More info”, then “Run anyway”.
-If you have 0.1.0, you can also update with the button at the top of the window.
+**Windows** users can run `matchback_0.2.1_x64-setup.exe`.
 
-**Not tested yet**: recordings from a real switcher and clips from real cameras, sending to DaVinci from a Mac, and importing into Premiere Pro and the free DaVinci Resolve. Try it on a short test shoot before you rely on it. Your files are only read, never changed.
+Sending to DaVinci from a Mac and importing into Premiere Pro or the free version of DaVinci Resolve have not been tested on those systems. Check picture and sound on a short recording before using this release in production.
