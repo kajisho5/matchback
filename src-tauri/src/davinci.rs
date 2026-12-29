@@ -18,12 +18,16 @@ pub fn look(app: &Arc<Shared>, desk: PathBuf) {
     });
 }
 
-pub fn send(app: &Arc<Shared>, to: To, expect: Option<String>, en: bool, desk: PathBuf) {
+pub fn send(app: &Arc<Shared>, to: To, audio: engine::export::Audio, expect: Option<String>, en: bool, desk: PathBuf) {
     let start = app.change(|d| {
         if d.sending.is_some() || d.update.installing {
             return None;
         }
         let (show, plan) = (d.show.clone()?, d.plan.clone()?);
+        if let Err(message) = audio.check(&plan) {
+            d.trouble = Some(Trouble::Export(message));
+            return None;
+        }
         d.sending = Some(resolve::Step::Asking);
         d.send_stop = Stop::default();
         (d.trouble, d.sent) = (None, None);
@@ -32,7 +36,7 @@ pub fn send(app: &Arc<Shared>, to: To, expect: Option<String>, en: bool, desk: P
     let Some((show, plan, stop, generation)) = start else { return };
     let app = app.clone();
     std::thread::spawn(move || {
-        let order = Order { show: &show, plan: &plan, to, expect, en, desk: &desk };
+        let order = Order { show: &show, plan: &plan, audio, to, expect, en, desk: &desk };
         let told = std::cell::Cell::new(None);
         let got = resolve::send(
             &order,

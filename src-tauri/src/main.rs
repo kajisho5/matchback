@@ -507,8 +507,8 @@ fn look(c: Here) {
 }
 
 #[tauri::command]
-fn send(c: Here, to: To, expect: Option<String>, en: bool) {
-    davinci::send(&c.app, to, expect, en, c.talk.clone());
+fn send(c: Here, to: To, audio: export::Audio, expect: Option<String>, en: bool) {
+    davinci::send(&c.app, to, audio, expect, en, c.talk.clone());
 }
 
 #[tauri::command]
@@ -518,15 +518,19 @@ fn stop_sending(c: Here) {
 
 /// 編集ソフトで読み込むファイルを書く。書けなかったら、理由を知らせの窓に出す
 #[tauri::command]
-async fn write(c: Here<'_>, kind: String, path: PathBuf, en: bool, channel: Channel<f32>) -> Result<(), ()> {
+async fn write(c: Here<'_>, kind: String, path: PathBuf, audio: export::Audio, en: bool, channel: Channel<f32>) -> Result<(), ()> {
     let (show, plan) = {
         let d = c.app.look();
         (d.show.clone(), d.plan.clone())
     };
     let (Some(show), Some(plan)) = (show, plan) else { return Err(()) };
+    if let Err(message) = audio.check(&plan) {
+        c.app.change(|d| d.trouble = Some(Trouble::Export(message)));
+        return Err(());
+    }
     let n = names(&show.name, en);
     let done = tauri::async_runtime::spawn_blocking(move || {
-        let done = export::save(&show, &plan, &n, kind == "premiere", &path, |value| {
+        let done = export::save(&show, &plan, &n, kind == "premiere", audio, &path, |value| {
             let _ = channel.send(value as f32 / 100.0);
         });
         log::write(&format!("export {kind} {}: {done:?}", path.display()));

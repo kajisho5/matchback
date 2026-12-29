@@ -277,7 +277,7 @@ pub fn load(given: &Path) -> Result<Show> {
     let any = &cameras.values().max_by_key(|c| c.iso.len()).unwrap().iso;
     let program = program_files(&drp, any, &clock, origin, &used)?;
     if program.is_empty() {
-        notes.push(text!("PGM収録が見つかりません。音声は入りません。", "The PGM recording can't be found. There will be no audio."));
+        notes.push(text!("PGM収録が見つかりません。同期した元素材に音声があれば書き出せます。", "The PGM recording can't be found. Audio from synced originals can still be exported."));
     }
 
     if !program.is_empty() && program.iter().any(|p| p.media.channels() == 0) {

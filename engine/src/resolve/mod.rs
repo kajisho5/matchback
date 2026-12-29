@@ -6,7 +6,7 @@ mod system;
 
 use crate::show::Show;
 use crate::text;
-use crate::export::fcpxml;
+use crate::export::{Audio, fcpxml};
 use crate::media::Media;
 use crate::plan::Plan;
 use crate::timecode::Rate;
@@ -225,6 +225,7 @@ pub fn look(desk: &Path) -> Now {
 pub struct Order<'a> {
     pub show: &'a Show,
     pub plan: &'a Plan,
+    pub audio: Audio,
     pub to: To,
     /// 画面に出していた送り先の名前。変わっていたら止める
     pub expect: Option<String>,
@@ -371,7 +372,7 @@ pub fn send(o: &Order, tell: &dyn Fn(Step), stop: &Stop) -> Result<Sent, Problem
     }
     let file = talk.desk.join("timeline.fcpxml");
     let bad = |detail: Text| Problem::Failed { project: project.clone(), detail };
-    if let Err(e) = std::fs::write(&file, fcpxml::write(o.show, &plan, &name, &names.multicam)) {
+    if let Err(e) = std::fs::write(&file, fcpxml::write_with_audio(o.show, &plan, &name, &names.multicam, o.audio)) {
         return give_up(bad(Text::same(e.to_string())));
     }
 

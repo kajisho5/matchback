@@ -5,6 +5,7 @@
 //!   どれかのカメラのファイルが切り替わる所で、マルチカムを分ける
 //!   （この組み方は iso-assemble（MIT）が Premiere 26.2 で確かめた形を参考にした）
 //! - カメラ別の段: カメラごとに段を分け、使う所だけ有効にする。どの編集ソフトでも読める控え
+use super::Audio;
 use super::xml::{El, el, url};
 use crate::show::Show;
 use crate::media::{Field, Media};
@@ -36,6 +37,7 @@ struct Doc<'a> {
     show: &'a Show,
     plan: &'a Plan,
     names: &'a Names,
+    audio: Audio,
     files: Vec<PathBuf>,
     clips: usize,
     angles: Vec<String>,
@@ -109,28 +111,41 @@ impl Doc<'_> {
             .c(el("media").c(video).c(audio))
     }
 
-    /// 本番の音（収録のPGM）。ステレオの左右を1本ずつの段にして、つなげておく
+    /// PGM、カメラの順に並べる。ステレオの左右は同じ組の中だけでリンクする。
     fn sound(&mut self, tag: &str) -> Vec<El> {
-        let pieces = self.plan.angles[&self.plan.program].pieces.clone();
-        (1..=2)
-            .map(|ch| {
-                let mut track = el("track").a("currentExplodedTrackIndex", ch - 1).a("totalExplodedTrackCount", 2).a("premiereTrackType", "Stereo");
-                for (i, p) in pieces.iter().filter(|p| self.plan.media[&p.path].channels() > 0).enumerate() {
-                    let m = &self.plan.media[&p.path];
-                    let id = |c: i32| format!("{tag}-{}-{c}", i + 1);
-                    let mut c = el("clipitem").a("id", id(ch)).a("premiereChannelType", "stereo").t("name", m.name()).t("duration", m.frames).c(rate(m.rate));
-                    c = c.t("start", p.start).t("end", p.end).t("in", p.src).t("out", p.src + p.end - p.start).c(self.file(&p.path));
-                    // モノラルなら、左右とも存在する1ch目を使う
-                    let source = if m.channels() == 1 { 1 } else { ch };
-                    c = c.c(el("sourcetrack").t("mediatype", "audio").t("trackindex", source));
-                    for o in 1..=2 {
-                        c = c.c(el("link").t("linkclipref", id(o)).t("mediatype", "audio").t("trackindex", o).t("clipindex", i + 1).t("groupindex", 1));
+        let mut tracks = Vec::new();
+        let plan = self.plan;
+        for group in self.audio.tracks(plan) {
+            // PGMは従来のステレオ。元素材は3ch目以降も別の組で残す。
+            let channels = if group.camera.is_none() { 2 } else {
+                group.pieces.iter().map(|p| plan.media[&p.path].channels()).max().unwrap_or(0)
+            };
+            for first in (1..=channels).step_by(2) {
+                let base = tracks.len();
+                for ch in 1..=2 {
+                    let mut track = el("track").a("currentExplodedTrackIndex", ch - 1).a("totalExplodedTrackCount", 2).a("premiereTrackType", "Stereo");
+                    for (i, p) in group.pieces.iter().filter(|p| plan.media[&p.path].channels() >= first).enumerate() {
+                        let m = &plan.media[&p.path];
+                        let id = |side: usize| format!("{tag}-{}-{}", base + side, i + 1);
+                        let name = group.camera.map_or_else(|| m.name(), |n| format!("{} · {}", plan.angles[&n].name, m.name()));
+                        let mut c = el("clipitem").a("id", id(ch)).a("premiereChannelType", "stereo").t("name", name);
+                        if group.muted { c = c.t("enabled", "FALSE") }
+                        let from = self.scale(m, p.src);
+                        c = c.t("duration", self.scale(m, m.frames)).c(rate(self.rate()))
+                            .t("start", p.start).t("end", p.end).t("in", from).t("out", from + p.end - p.start).c(self.file(&p.path));
+                        // モノラルなら、左右とも存在するチャンネルを使う。
+                        let source = (first + ch - 1).min(m.channels());
+                        c = c.c(el("sourcetrack").t("mediatype", "audio").t("trackindex", source));
+                        for side in 1..=2 {
+                            c = c.c(el("link").t("linkclipref", id(side)).t("mediatype", "audio").t("trackindex", base + side).t("clipindex", i + 1).t("groupindex", 1));
+                        }
+                        track = track.c(c);
                     }
-                    track = track.c(c);
+                    tracks.push(track.t("outputchannelindex", ch));
                 }
-                track.t("outputchannelindex", ch)
-            })
-            .collect()
+            }
+        }
+        tracks
     }
 
     /// どのカメラのファイルも切り替わらない区間に分ける
@@ -203,11 +218,15 @@ impl Doc<'_> {
 }
 
 pub fn write(show: &Show, plan: &Plan, names: &Names) -> String {
-    document(show, plan, names).page()
+    write_with_audio(show, plan, names, Audio::Pgm)
 }
 
-pub(super) fn document(show: &Show, plan: &Plan, names: &Names) -> El {
-    let mut d = Doc { show, plan, names, files: vec![], clips: 0, angles: vec![] };
+pub fn write_with_audio(show: &Show, plan: &Plan, names: &Names, audio: Audio) -> String {
+    document(show, plan, names, audio).page()
+}
+
+pub(super) fn document(show: &Show, plan: &Plan, names: &Names, audio: Audio) -> El {
+    let mut d = Doc { show, plan, names, audio, files: vec![], clips: 0, angles: vec![] };
     let kids = el("children").c(d.multicam()).c(d.stacked());
     el("xmeml").a("version", "5").c(el("project").t("name", &names.timeline).c(kids))
 }

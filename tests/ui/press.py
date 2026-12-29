@@ -26,6 +26,7 @@ SCENES = {
     "開けない素材": [], "受け付けない": [], "書けない": [], "失敗": [], "動画が無い": [], "最新": [], "更新失敗": [], "更新中": [], "別の物を開く": [], "PGMだけ": ["row 2"], "PGMだけの検出中": [], "PGMだけの一時停止": [], "カットの失敗": [],
     "そろった：ファイル": ["menu 0"], "そろった：最近使った物": ["menu 0", "over 1"], "そろった：編集": ["row 2", "menu 1"], "そろった：表示": ["menu 2"], "そろった：ヘルプ": ["menu 3"],
     "そろった：右クリック": ["right 3"], "そろった：設定": ["key Control+,"], "そろった：アプリについて": ["menu 3", "last"], "送信中：閉じる": ["key Control+Shift+W"],
+    "そろった：音声": ["audio both"], "PGM音声なし": ["audio"], "元素材音声なし": ["audio"], "音声なし": ["audio"],
     "ヘルプの窓": [],
 }
 # 英語の言葉は長い。はみ出さないかを、いちばん小さい窓でも見る
@@ -132,6 +133,10 @@ def main():
             what, _, to = s.partition(" ")
             if what == "key":
                 page.keyboard.press(to)
+            elif what == "audio":
+                page.locator("section[aria-live] button", has_text="Premiere").click()
+                if to:
+                    page.locator("dialog select").select_option(to)
             elif what == "last":
                 page.locator("[role=menu] button").last.click()
             elif what == "menu":
@@ -181,10 +186,33 @@ def main():
                 # 書き出しが終わる前に、数値とバーに同じ進み具合が出る
                 page.goto(f"http://127.0.0.1:{web.server_address[1]}/?lang={lang}&scene=" + quote("書き出し中"))
                 page.locator("section[aria-live] button", has_text="Premiere").click()
+                assert page.locator("dialog select").input_value() == "pgm"
+                page.locator("dialog button.go").click()
                 page.locator('dialog [role=progressbar][aria-valuenow="37"]').wait_for()
                 assert "37%" in page.locator("dialog").inner_text()
                 page.evaluate("window.finishExport()")
                 page.locator("dialog [role=progressbar]").wait_for(state="detached")
+        # 送信、FCPXML、Premiere用XMLがそれぞれ選んだ音声を受け取る。
+        for mode in ("pgm", "originals", "both"):
+            for kind in ("send", "fcpxml", "premiere"):
+                name = "ファイル出力" if kind == "fcpxml" else "そろった"
+                page.goto(f"http://127.0.0.1:{web.server_address[1]}/?lang=ja&scene=" + quote(name))
+                page.locator("section[aria-live] button", has_text="Premiere" if kind == "premiere" else "DaVinci").first.click()
+                page.locator("dialog select").select_option(mode)
+                page.locator("dialog button.go").click()
+                cmd = "send " if kind == "send" else "write "
+                page.wait_for_function("cmd => window.__asked.some(x => x.startsWith(cmd))", arg=cmd)
+                call = page.evaluate("cmd => window.__asked.find(x => x.startsWith(cmd))", cmd)
+                assert f'"audio":"{mode}"' in call and (kind == "send" or f'"kind":"{kind}"' in call), call
+        for case, mode in [("PGM音声なし", "originals"), ("元素材音声なし", "pgm"), ("音声なし", "pgm")]:
+            scene(case)
+            assert page.locator("dialog select").count() == 0
+            page.locator("dialog button.go").click()
+            page.wait_for_function("() => window.__asked.some(x => x.startsWith('write '))")
+            assert f'"audio":"{mode}"' in page.evaluate("window.__asked.find(x => x.startsWith('write '))")
+        scene("そろった：音声")
+        page.keyboard.press("Escape")
+        assert not page.evaluate("window.__asked.some(x => /^(write |send |plugin:dialog)/.test(x))")
         page.set_viewport_size({"width": 1440, "height": 900})
         for s in SCENES:
             scene(s)

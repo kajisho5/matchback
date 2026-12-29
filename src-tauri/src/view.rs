@@ -64,6 +64,8 @@ pub struct ShowView {
     pub shots: Vec<Option<u32>>,
     /// PGMの音声があるか
     pub sound: bool,
+    /// 同期した元素材から音声を渡せるカメラの台数
+    pub audio_cameras: usize,
     pub notes: Vec<Text>,
 }
 
@@ -111,6 +113,7 @@ pub struct Info {
 }
 
 pub fn view(d: &Desk) -> View {
+    let (sound, audio_cameras) = d.plan.as_deref().map(engine::export::Audio::sources).unwrap_or_default();
     let show = d.show.as_ref().map(|s| ShowView {
         generation: d.generation,
         pictures: d.pictures,
@@ -127,7 +130,7 @@ pub fn view(d: &Desk) -> View {
         cameras: s.cameras.iter().map(|(n, c)| CameraView { n: *n, name: c.name.clone() }).collect(),
         cuts: d.plan.as_ref().map(|p| p.cuts.iter().map(|c| c.start).collect()).unwrap_or_default(),
         shots: d.plan.as_ref().map(|p| p.cuts.iter().map(|c| c.angle.filter(|a| *a != p.program)).collect()).unwrap_or_default(),
-        sound: s.program.iter().any(|p| p.media.channels() > 0),
+        sound, audio_cameras,
         notes: s.notes.clone(),
     });
     View {

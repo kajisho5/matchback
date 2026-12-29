@@ -1,14 +1,27 @@
 //! 開発と検査のための、画面の無い matchback。配るアプリには入れない。
 //!
-//! 同期する: matchback-cli ISO収録のフォルダかPGM収録のファイル 元素材のフォルダ [--fcpxml 出力] [--premiere 出力] [--json 出力]
-//! 送る:     matchback-cli send 答え.json open|new 作業用のフォルダ [--expect プロジェクト名] [--move 手元の場所 送り先での場所] [--stop-after 秒]
+//! 同期する: matchback-cli ISO収録のフォルダかPGM収録のファイル 元素材のフォルダ [--fcpxml 出力] [--premiere 出力] [--audio pgm|originals|both] [--json 出力]
+//! 送る:     matchback-cli send 答え.json open|new 作業用のフォルダ [--audio pgm|originals|both] [--expect プロジェクト名] [--move 手元の場所 送り先での場所] [--stop-after 秒]
 //! 見る:     matchback-cli look 作業用のフォルダ
-use engine::export::{fcpxml, xmeml};
+use engine::export::{self, Audio};
 use engine::matching::{Found, Matcher, Status, settle, settle_bare};
 use engine::tools::Stop;
 use engine::{atem, cuts, folder, pgm, plan, resolve, show, words};
 use std::path::Path;
 use std::time::Instant;
+
+fn audio(args: &[String]) -> Audio {
+    let Some(i) = args.iter().position(|s| s == "--audio") else { return Audio::Pgm };
+    match args.get(i + 1).map(String::as_str) {
+        Some("originals") => Audio::Originals,
+        Some("both") => Audio::Both,
+        Some("pgm") => Audio::Pgm,
+        _ => {
+            eprintln!("--audio は pgm、originals、both のいずれかを指定してください。");
+            std::process::exit(2);
+        }
+    }
+}
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -18,7 +31,7 @@ fn main() {
         _ => {}
     }
     if args.len() < 2 {
-        eprintln!("使い方: matchback-cli ISO収録のフォルダ 元素材のフォルダ [--fcpxml 出力] [--premiere 出力] [--json 出力]");
+        eprintln!("使い方: matchback-cli ISO収録のフォルダ 元素材のフォルダ [--fcpxml 出力] [--premiere 出力] [--audio pgm|originals|both] [--json 出力]");
         std::process::exit(2);
     }
     if let Err(e) = run(&args) {
@@ -42,7 +55,12 @@ fn send(args: &[String]) -> i32 {
     let a: Answer = serde_json::from_str(&text).unwrap();
     let to = if args[2] == "new" { resolve::To::New } else { resolve::To::Open };
     let t = Instant::now();
-    let order = resolve::Order { show: &a.show, plan: &a.plan, to, expect: opt("--expect", 1), en: args.iter().any(|a| a == "--en"), desk: Path::new(&args[3]) };
+    let audio = audio(args);
+    if let Err(e) = audio.check(&a.plan) {
+        eprintln!("{e}");
+        return 1;
+    }
+    let order = resolve::Order { show: &a.show, plan: &a.plan, audio, to, expect: opt("--expect", 1), en: args.iter().any(|a| a == "--en"), desk: Path::new(&args[3]) };
     let stop = Stop::default();
     if let Some(s) = opt("--stop-after", 1).and_then(|s| s.parse().ok()) {
         let stop = stop.clone();
@@ -114,11 +132,12 @@ fn run(args: &[String]) -> engine::trouble::Result<()> {
     let plan = plan::build(&show, &found.iter().collect::<Vec<_>>());
     println!("補正した所{:?}\n{:.1}秒", plan.slips.iter().map(|s| (s.camera, s.at, s.seen)).collect::<Vec<_>>(), t.elapsed().as_secs_f64());
     let names = words::names(&show.name, args.iter().any(|a| a == "--en"));
-    if let Some(p) = opt("--fcpxml") {
-        std::fs::write(p, fcpxml::write(&show, &plan, &names.timeline, &names.multicam))?;
-    }
-    if let Some(p) = opt("--premiere") {
-        std::fs::write(p, xmeml::write(&show, &plan, &names))?;
+    for (key, premiere) in [("--fcpxml", false), ("--premiere", true)] {
+        if let Some(p) = opt(key) {
+            let audio = audio(args);
+            audio.check(&plan).map_err(engine::trouble::Trouble::Say)?;
+            export::save(&show, &plan, &names, premiere, audio, Path::new(p), |_| {})?;
+        }
     }
     if let Some(p) = opt("--json") {
         let v = serde_json::json!({ "show": show, "found": found, "plan": plan });

@@ -2,13 +2,13 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save as saveAs } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { type File, type Lanes, type Pair, type Recent, type Sel, type Show, type To, type View, api, useLang, useLanes, useView, useWave } from "./api";
+import { type ExportAudio, type File, type Lanes, type Pair, type Recent, type Sel, type Show, type To, type View, api, useLang, useLanes, useView, useWave } from "./api";
 import { startAudio } from "./playback";
 import { fpsOf } from "./clock";
 import type { Commands } from "./menu";
 import { type Do, blocked, next, settled, usable } from "./next";
 import { Dialog } from "./parts/Dialog";
-import { AboutDialog, AnywayDialog, LeaveDialog, SettingsDialog, TroubleDialog, WroteDialog } from "./parts/Dialogs";
+import { AboutDialog, AnywayDialog, AudioDialog, LeaveDialog, SettingsDialog, TroubleDialog, WroteDialog } from "./parts/Dialogs";
 import { Monitor } from "./parts/Monitor";
 import { Meter, NextLine } from "./parts/NextLine";
 import { Properties } from "./parts/Properties";
@@ -194,6 +194,8 @@ function Bench({ view, show, lanes, over, recents, commands, title, told, save, 
   /** 最後に押したパネル。名前に黄色の線を付ける */
   const [front, setFront] = useState("monitor");
   const [to, setTo] = useState<To>("open");
+  const [output, setOutput] = useState<"send" | "premiere" | "fcpxml" | null>(null);
+  const [lastAudio, setLastAudio] = useState<ExportAudio>("pgm");
   const [anyway, setAnyway] = useState(false);
   const [writing, setWriting] = useState<number | null>(null);
   const [wrote, setWrote] = useState<{ kind: "premiere" | "fcpxml"; path: string } | null>(null);
@@ -274,13 +276,13 @@ function Bench({ view, show, lanes, over, recents, commands, title, told, save, 
   const chosen = sel.kind === "file" ? sel.id : null;
   const line = next(view, to, chosen);
 
-  const write = async (kind: "premiere" | "fcpxml") => {
+  const write = async (kind: "premiere" | "fcpxml", mode: ExportAudio) => {
     const path = await saveAs({ title: t.pick.export, defaultPath: (kind === "premiere" ? t.pick.premiereName : t.pick.fcpxmlName)(show.name), filters: [kind === "premiere" ? { name: "XML", extensions: ["xml"] } : { name: "FCPXML", extensions: ["fcpxml"] }] });
     if (!path) return;
     // 書けなかったときは、Rust側が理由を知らせの窓に出す
     setWriting(0);
     try {
-      await api.write(kind, path, (part) => setWriting((old) => old === null ? null : part));
+      await api.write(kind, path, mode, (part) => setWriting((old) => old === null ? null : part));
       setWrote({ kind, path });
     } catch {
       // 書き出しの失敗は TroubleDialog に出す
@@ -288,10 +290,14 @@ function Bench({ view, show, lanes, over, recents, commands, title, told, save, 
       setWriting(null);
     }
   };
-  const send = () => {
+  const deliver = (mode: ExportAudio) => {
+    if (!output) return;
+    setOutput(null);
+    setLastAudio(mode);
+    if (output !== "send") return void write(output, mode);
     const d = view.davinci;
     const add = to === "open" && d?.state === "open" && d.project !== null;
-    api.send(add ? "open" : "new", add && d.project ? d.project : null);
+    api.send(add ? "open" : "new", add && d.project ? d.project : null, mode);
   };
   const act = (a: Do, file?: number) => {
     switch (a) {
@@ -309,8 +315,6 @@ function Bench({ view, show, lanes, over, recents, commands, title, told, save, 
         return file !== undefined && api.use(file, false);
       case "relocate":
         return void open({ title: t.pick.relink, filters: [{ name: t.pick.video, extensions: VIDEO }] }).then((p) => p && file !== undefined && api.relocate(file, p));
-      case "send":
-        return send();
       case "send-anyway":
         return setAnyway(true);
       case "to-new":
@@ -320,7 +324,7 @@ function Bench({ view, show, lanes, over, recents, commands, title, told, save, 
       case "stop":
         return api.stopSending();
       default:
-        return void write(a);
+        return setOutput(a);
     }
   };
 
@@ -401,7 +405,8 @@ function Bench({ view, show, lanes, over, recents, commands, title, told, save, 
       </div>
       <StatusBar view={view} lanes={lanes} k={k} sel={sel} choose={choose} openFile={openFile} go={jump} told={told} />
       {view.trouble && <TroubleDialog trouble={view.trouble} act={act} open={openName} />}
-      {anyway && <AnywayDialog names={view.files.filter((f) => f.used && f.state === "undecided").map((f) => f.name)} close={() => setAnyway(false)} send={send} open={openName} />}
+      {anyway && <AnywayDialog names={view.files.filter((f) => f.used && f.state === "undecided").map((f) => f.name)} close={() => setAnyway(false)} send={() => setOutput("send")} open={openName} />}
+      {output && <AudioDialog show={show} output={output} initial={lastAudio} deliver={deliver} close={() => setOutput(null)} />}
       {writing !== null && <Dialog close={() => {}} say={{ title: t.dialog.writing, body: <span className="flex items-center gap-2" data-says><Meter part={writing} /></span>, buttons: [] }} />}
       {wrote && <WroteDialog {...wrote} close={() => setWrote(null)} />}
     </Shell>

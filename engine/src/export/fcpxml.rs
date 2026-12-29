@@ -4,6 +4,7 @@
 //! - マルチカムの頭は、収録の開始タイムコード
 //! - 角度の中の素材は、0から数えて置く（ここでもタイムコードを足すと二重になり、絵が固まる）
 //! - 素材のタイムコードがDaVinciの読みと違うと、読み込みが丸ごと失敗する
+use super::Audio;
 use super::xml::{El, el, url};
 use crate::show::Show;
 use crate::media::Media;
@@ -64,10 +65,14 @@ fn form(drop: bool) -> &'static str {
 }
 
 pub fn write(show: &Show, plan: &Plan, name: &str, multicam: &str) -> String {
-    document(show, plan, name, multicam).page()
+    write_with_audio(show, plan, name, multicam, Audio::Pgm)
 }
 
-pub(super) fn document(show: &Show, plan: &Plan, name: &str, multicam: &str) -> El {
+pub fn write_with_audio(show: &Show, plan: &Plan, name: &str, multicam: &str, audio: Audio) -> String {
+    document(show, plan, name, multicam, audio).page()
+}
+
+pub(super) fn document(show: &Show, plan: &Plan, name: &str, multicam: &str, audio: Audio) -> El {
     let rate = show.clock.rate;
     let at = |k: i64| Sec::frames(k, rate);
     let t0 = at(show.origin);
@@ -93,19 +98,27 @@ pub(super) fn document(show: &Show, plan: &Plan, name: &str, multicam: &str) -> 
         cam = cam.c(lane);
     }
 
-    // 分割収録の音は、各ファイルの頭が入るカットにつなぐ。
+    // 音声はカメラ別のレーンに置き、各断片の頭が入るカットにつなぐ。
     let mut sound = BTreeMap::new();
-    for p in plan.angles.get(&plan.program).into_iter().flat_map(|a| &a.pieces) {
-        let (id, s0, m) = shelf.asset(&p.path);
-        if m.channels() == 0 {
-            continue;
+    for (i, track) in audio.tracks(plan).into_iter().enumerate() {
+        let lane = -(i as i64 + 1);
+        for p in track.pieces {
+            let (id, s0, m) = shelf.asset(&p.path);
+            let Some(cut) = plan.cuts.get(plan.cuts.partition_point(|c| c.end <= p.start)) else { continue };
+            let offset = if cut.angle.is_some() { t0 + at(p.start) } else { at(p.start - cut.start) };
+            let start = s0 + Sec::frames(p.src, m.rate);
+            let long = at(p.end - p.start);
+            let inner = el("audio").a("ref", id).a("offset", start).a("start", start).a("duration", long).a("role", "dialogue");
+            let name = track.camera.map_or_else(|| "Program Audio".into(), |n| format!("{} · {}", plan.angles[&n].name, m.name()));
+            let mut clip = el("clip").a("name", name).a("lane", lane).a("offset", offset).a("start", start).a("duration", long);
+            if track.camera.is_some() {
+                clip = clip.a("format", shelf.format(m.size, m.rate)).a("tcFormat", form(m.drop()));
+            } else {
+                clip = clip.a("tcFormat", drop);
+            }
+            if track.muted { clip = clip.a("enabled", 0) }
+            sound.entry(cut.start).or_insert_with(Vec::new).push(clip.c(inner));
         }
-        let Some(cut) = plan.cuts.get(plan.cuts.partition_point(|c| c.end <= p.start)) else { continue };
-        let offset = if cut.angle.is_some() { t0 + at(p.start) } else { at(p.start - cut.start) };
-        let s0 = s0 + Sec::frames(p.src, m.rate);
-        let long = at(p.end - p.start);
-        let inner = el("audio").a("ref", id).a("offset", s0).a("start", s0).a("duration", long).a("role", "dialogue");
-        sound.entry(cut.start).or_insert_with(Vec::new).push(el("clip").a("name", "Program Audio").a("lane", "-1").a("offset", offset).a("start", s0).a("duration", long).a("tcFormat", drop).c(inner));
     }
     let mut spine = el("spine");
     for c in &plan.cuts {

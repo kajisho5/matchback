@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import icon from "../../brand/app-icon.svg";
-import type { SendProblem, Trouble, View } from "../api";
+import type { ExportAudio, Show, SendProblem, Trouble, View } from "../api";
 import { api, usePrefs } from "../api";
 import { Icon } from "../icons";
 import type { Do } from "../next";
@@ -117,6 +117,42 @@ export function TroubleDialog({ trouble, act, open = () => {} }: { trouble: Trou
     }
   };
   return <Dialog say={say()} close={close} />;
+}
+
+/** 送信とファイル書き出しで同じ音声を選ぶ。選択はこの収録を閉じるまで覚える。 */
+export function AudioDialog({ show, output, initial, deliver, close }: {
+  show: Show;
+  output: "send" | "premiere" | "fcpxml";
+  initial: ExportAudio;
+  deliver: (mode: ExportAudio) => void;
+  close: () => void;
+}) {
+  const w = t.exportAudio;
+  const [choice, setChoice] = useState(initial);
+  const cameras = show.audio_cameras;
+  const mode = !cameras ? "pgm" : !show.sound ? "originals" : choice;
+  const options = show.sound && cameras > 0;
+  const silent = !show.sound && !cameras;
+  const say: Say = {
+    title: w.title,
+    body: (
+      <div className="mt-4">
+        {options ? (
+          <div className="relative">
+            <select aria-label={w.title} className="menu" value={mode} onChange={(e) => setChoice(e.target.value as ExportAudio)}>
+              {(["pgm", "originals", "both"] as const).map((m) => <option key={m} value={m}>{w.labels[m]}</option>)}
+            </select>
+            <span className="pointer-events-none absolute top-1.5 right-2"><Icon n="down" s={12} /></span>
+          </div>
+        ) : (
+          <p className="text-warn">{silent ? w.silent : cameras ? w.noPgm : w.noOriginals}</p>
+        )}
+        {!silent && <p className="mt-3 text-sub" aria-live="polite">{mode === "pgm" ? w.pgm : mode === "both" ? w.both(cameras) : w.originals(cameras)}</p>}
+      </div>
+    ),
+    buttons: [{ label: t.cancel, run: close }, { label: output === "send" ? t.next.send : t.next[output], go: true, run: () => deliver(mode) }],
+  };
+  return <Dialog say={say} close={close} width={500} />;
 }
 
 /** 書き出せたことと、読み込み方 */

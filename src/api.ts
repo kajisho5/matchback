@@ -11,6 +11,8 @@ export type Fill = "original" | "live" | "undecided";
 export type Bar = { a: number; b: number; fill: Fill; file: number | null };
 export type Lanes = { rev: number; cameras: Record<string, Bar[]>; air: Bar[] };
 
+export type ExportAudio = "pgm" | "originals" | "both";
+
 export type Show = Rate & {
   generation: number;
   pictures?: number;
@@ -29,6 +31,7 @@ export type Show = Rate & {
   shots: (number | null)[];
   /** PGMの音声があるか */
   sound: boolean;
+  audio_cameras: number;
   notes: Text[];
 };
 
@@ -187,11 +190,11 @@ export const api = {
   startAt: (id: number, at: number) => say("start_at", { id, at }),
   decide: (id: number) => say("decide", { id }),
   look: () => say("look"),
-  send: (to: To, expect: string | null) => say("send", { to, expect, en: lang === "en" }),
+  send: (to: To, expect: string | null, audio: ExportAudio) => say("send", { to, expect, audio, en: lang === "en" }),
   stopSending: () => say("stop_sending"),
-  write: (kind: "premiere" | "fcpxml", path: string, progress: (part: number) => void) => {
+  write: (kind: "premiere" | "fcpxml", path: string, audio: ExportAudio, progress: (part: number) => void) => {
     const channel = new Channel<number>(progress);
-    return invoke<void>("write", { kind, path, en: lang === "en", channel });
+    return invoke<void>("write", { kind, path, audio, en: lang === "en", channel });
   },
   /** 保存できたら true。path が無ければ、開いているファイルに上書きする */
   save: (path?: string) => invoke<boolean>("save", { path }),

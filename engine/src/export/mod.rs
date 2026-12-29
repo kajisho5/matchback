@@ -3,12 +3,69 @@ pub mod fcpxml;
 pub mod xml;
 pub mod xmeml;
 
-use crate::{plan::Plan, show::Show, words::Names};
+use crate::{plan::{Kind, Piece, Plan}, show::Show, words::Names};
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+/// 編集ソフトへ渡す音声。モニター再生や同期に使う音声は変えない。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Audio {
+    #[default]
+    Pgm,
+    Originals,
+    Both,
+}
+
+struct Track<'a> {
+    camera: Option<u32>,
+    pieces: Vec<&'a Piece>,
+    muted: bool,
+}
+
+impl Audio {
+    /// 映像と同じ断片を使い、カットやアングルの選択には連動させない。
+    /// 元素材が途切れた区間のISO音声や、まだ位置の決まらない素材は入れない。
+    fn tracks(self, plan: &Plan) -> Vec<Track<'_>> {
+        let mut tracks = Vec::new();
+        let numbers = std::iter::once(plan.program).chain(plan.angles.keys().copied().filter(|&n| n != plan.program));
+        for n in numbers {
+            let pgm = n == plan.program;
+            if (pgm && self == Self::Originals) || (!pgm && self == Self::Pgm) { continue }
+            let kind = if pgm { Kind::Program } else { Kind::Original };
+            let pieces: Vec<_> = plan.angles[&n].pieces.iter()
+                .filter(|p| p.kind == kind && p.end > p.start && plan.media[&p.path].channels() > 0)
+                .collect();
+            if !pieces.is_empty() {
+                tracks.push(Track { camera: (!pgm).then_some(n), pieces, muted: !pgm && self == Self::Both });
+            }
+        }
+        tracks
+    }
+
+    /// タイムラインに実際に配置できるPGM音声の有無と、音声のあるカメラの台数。
+    pub fn sources(plan: &Plan) -> (bool, usize) {
+        let tracks = Self::Both.tracks(plan);
+        let pgm = tracks.first().is_some_and(|t| t.camera.is_none());
+        (pgm, tracks.len() - usize::from(pgm))
+    }
+
+    /// 保存先を選んでいる間に素材が外れた場合も、無音のまま渡さない。
+    pub fn check(self, plan: &Plan) -> Result<(), crate::words::Text> {
+        let (pgm, cameras) = Self::sources(plan);
+        if self != Self::Pgm && cameras == 0 {
+            return Err(crate::text!("同期した元素材に音声がありません。書き出す音声を選び直してください。", "No synced originals have audio. Choose the export audio again."));
+        }
+        if self != Self::Originals && !pgm && cameras > 0 {
+            return Err(crate::text!("PGM収録に音声がありません。元素材の音声を選んでください。", "The PGM recording has no audio. Choose the originals instead."));
+        }
+        Ok(())
+    }
+}
+
 /// 画面からの書き出し。XMLが出来上がるまで保存先は開かない。
-pub fn save(show: &Show, plan: &Plan, names: &Names, premiere: bool, path: &Path, mut progress: impl FnMut(u8)) -> std::io::Result<()> {
-    let xml = if premiere { xmeml::document(show, plan, names) } else { fcpxml::document(show, plan, &names.timeline, &names.multicam) };
+pub fn save(show: &Show, plan: &Plan, names: &Names, premiere: bool, audio: Audio, path: &Path, mut progress: impl FnMut(u8)) -> std::io::Result<()> {
+    let xml = if premiere { xmeml::document(show, plan, names, audio) } else { fcpxml::document(show, plan, &names.timeline, &names.multicam, audio) };
     // 同じディスクで最後に置き換える。書き込みや置き換えの失敗時は元のXMLを残す。
     let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let mut file = tempfile::NamedTempFile::new_in(dir)?;
@@ -108,7 +165,7 @@ mod tests {
             let old = path.join("old");
             std::fs::write(&old, b"old").unwrap();
             let mut progress = Vec::new();
-            assert!(save(&show, &plan, &names("test", false), premiere, &path, |n| progress.push(n)).is_err());
+            assert!(save(&show, &plan, &names("test", false), premiere, Audio::Pgm, &path, |n| progress.push(n)).is_err());
             assert_eq!(std::fs::read(old).unwrap(), b"old");
             assert_eq!(progress.last(), Some(&99));
         }
@@ -120,7 +177,7 @@ mod tests {
         let show = recording(vec![]);
         let plan = plan::build(&show, &[]);
         let names = names("test", false);
-        for doc in [fcpxml::document(&show, &plan, "test", "multi"), xmeml::document(&show, &plan, &names)] {
+        for doc in [fcpxml::document(&show, &plan, "test", "multi", Audio::Pgm), xmeml::document(&show, &plan, &names, Audio::Pgm)] {
             let mut data = vec![];
             let mut values = vec![];
             doc.save(|| Ok(&mut data), |p| values.push(p)).unwrap();
@@ -132,5 +189,90 @@ mod tests {
             assert!(doc.save(|| Ok(std::io::Cursor::new([0u8; 1])), |p| values.push(p)).is_err());
             assert!(!values.contains(&100));
         }
+    }
+
+    /// 30fpsの本番。1台目は60fpsで、元素材の1秒目から使う。2台目は途中から。
+    /// どちらもPGMには映らない。ISOにも音声があるが、カメラの音には混ぜない。
+    fn cameras() -> (Show, Plan) {
+        use crate::matching::{Found, How, Status};
+        let mut show = recording(vec![2]);
+        let mut files = Vec::new();
+        for n in 1..=3 {
+            let mut iso = show.program[0].clone();
+            iso.media.path = format!("iso-{n}.mov").into();
+            let mut m = iso.media.clone();
+            show.cameras.insert(n, crate::show::Camera { name: format!("Cam {n}"), iso: vec![iso], ..Default::default() });
+            m.path = format!("original-{n}.mov").into();
+            m.audio = match n { 1 => vec![1], 2 => vec![2, 2], _ => vec![] };
+            if n == 1 {
+                m.rate = Rate { num: 60, den: 1 };
+                m.frames = 600;
+                m.tc = Some("02:00:00:00".into());
+            }
+            files.push(Found { camera: Some(n), lag: if n == 1 { 1.0 } else { -7.0 }, how: How::Hand, status: Status::Matched, ..Found::new(m) });
+        }
+        let plan = plan::build(&show, &files.iter().collect::<Vec<_>>());
+        (show, plan)
+    }
+
+    #[test]
+    fn 頭出しとカットをまたぐ音声をカメラ別に残す() {
+        let (show, plan) = cameras();
+        assert_eq!(Audio::sources(&plan), (true, 2));
+        let tracks = Audio::Both.tracks(&plan);
+        assert_eq!(tracks.iter().map(|t| (t.camera, t.muted)).collect::<Vec<_>>(), [(None, false), (Some(1), true), (Some(2), true)]);
+        assert_eq!(tracks[1].pieces.len(), 1);
+        let p = tracks[1].pieces[0];
+        assert_eq!((p.start, p.end, p.src), (0, 270, 60));
+        let xml = fcpxml::write_with_audio(&show, &plan, "test", "multi", Audio::Both);
+        let spine = xml.split_once("<spine>").unwrap().1;
+        assert_eq!(spine.matches("<audio ").count(), 4);
+        assert_eq!(spine.matches("enabled=\"0\"").count(), 2);
+        assert_eq!(spine.matches("Program Audio").count(), 2);
+        assert!(spine.contains("Cam 1 · original-1.mov\" lane=\"-2\" offset=\"3600s\" start=\"7201s\" duration=\"9s\""));
+        assert!(spine.contains("Cam 2 · original-2.mov\" lane=\"-3\" offset=\"3607s\" start=\"0s\" duration=\"10s\""));
+        assert!(!spine.contains("iso-") && !spine.contains("original-3.mov"));
+        let xml = fcpxml::write_with_audio(&show, &plan, "test", "multi", Audio::Originals);
+        assert_eq!(xml.matches("<audio ").count(), 2);
+        assert!(!xml.contains("Program Audio") && !xml.contains("enabled=\"0\""));
+        assert_eq!(fcpxml::write(&show, &plan, "test", "multi").matches("<audio ").count(), 2);
+    }
+
+    #[test]
+    fn カメラごとの左右のリンクと音声の有効状態は両シーケンスで同じ() {
+        let (show, plan) = cameras();
+        for (audio, count, muted) in [(Audio::Pgm, 4, 0), (Audio::Originals, 6, 0), (Audio::Both, 10, 6)] {
+            let xml = xmeml::write_with_audio(&show, &plan, &names("test", false), audio);
+            let sounds: Vec<_> = xml.split("<sequence ").skip(1).map(|s| s.rsplit_once("<audio>").unwrap().1).collect();
+            assert_eq!(sounds.len(), 2);
+            for sound in sounds {
+                assert_eq!(sound.matches("<clipitem ").count(), count);
+                assert_eq!(sound.matches("<enabled>FALSE</enabled>").count(), muted);
+                assert_eq!(sound.contains("<name>1.mov</name>"), audio != Audio::Originals);
+                if audio == Audio::Pgm { continue }
+                assert_eq!(sound.matches("<start>0</start>\n").count(), if audio == Audio::Both { 4 } else { 2 });
+                assert_eq!(sound.matches("<in>30</in>").count(), 2);
+                assert_eq!(sound.matches("<out>300</out>").count(), if audio == Audio::Both { 10 } else { 6 });
+                assert_eq!(sound.matches("<start>210</start>").count(), 4);
+                assert!(!sound.contains("original-3.mov") && !sound.contains("iso-"));
+                for id in sound.split("<linkclipref>").skip(1).map(|s| s.split('<').next().unwrap()) {
+                    assert_eq!(sound.matches(&format!("id=\"{id}\"")).count(), 1);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn 選んだ音声がなくなったときに無音のまま進めない() {
+        let (_, mut plan) = cameras();
+        for p in &plan.angles[&plan.program].pieces {
+            plan.media.get_mut(&p.path).unwrap().audio.clear();
+        }
+        assert_eq!(Audio::sources(&plan), (false, 2));
+        assert!(Audio::Both.check(&plan).is_err() && Audio::Pgm.check(&plan).is_err());
+        assert!(Audio::Originals.check(&plan).is_ok());
+        for media in plan.media.values_mut() { media.audio.clear() }
+        assert_eq!(Audio::sources(&plan), (false, 0));
+        assert!(Audio::Originals.check(&plan).is_err());
     }
 }

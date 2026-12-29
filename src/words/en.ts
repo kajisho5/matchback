@@ -141,7 +141,7 @@ export const en: Words = {
     in: "Zoom in (+)",
     outWhy: "The whole timeline is already shown",
     inWhy: "This is the closest zoom",
-    pgmAudio: "Audio from PGM",
+    pgmAudio: "Monitor audio: PGM",
     noAudio: "No audio",
     silent: " (no audio)",
     more: (n) => ` + ${n} more`,
@@ -226,7 +226,7 @@ export const en: Words = {
     duration: "Duration",
     cuts: "Cuts",
     notes: "Notes",
-    pgmAudio: "Audio comes from the PGM recording, unchanged.",
+    pgmAudio: "The monitor plays PGM audio. Choose the audio when sending or exporting.",
   },
 
   start: {
@@ -373,6 +373,16 @@ export const en: Words = {
     openProject: "Open a project",
   },
 
+  exportAudio: {
+    title: "Audio to export",
+    labels: { pgm: "PGM only", originals: "Camera originals only", both: "PGM + camera originals" },
+    pgm: "Use the PGM audio. Switching angles will not change the sound.",
+    originals: (n) => `Audio from ${many(n, "synced camera")} will be on separate tracks, all enabled. Each camera is silent where its originals are missing.`,
+    both: (n) => `PGM audio stays on. Audio from ${many(n, "camera")} will be on separate tracks with clips muted. Enable the clips you need in your editor.`,
+    noPgm: "The PGM has no audio. Audio from the camera originals will be used.",
+    noOriginals: "The synced originals have no audio. PGM audio will be used.",
+    silent: "Neither the PGM nor the synced originals have audio. Only video will be exported.",
+  },
   settings: {
     title: "Settings",
     language: "Language",
@@ -447,7 +457,8 @@ export const en: Words = {
           { p: "Audio finds the rough position, and the picture then locks it to the frame. Clips without audio are found by picture alone." },
           { p: "A clip counts as synced only when the picture matches within one frame at three or more points. When matchback isn't sure, it marks the clip “Review”." },
           { p: "It also measures how each camera's clock drifts. Over a long recording it corrects the drift one frame at a time, off PGM wherever possible." },
-          { p: "Parts with no original keep the ISO recording. Audio comes from the PGM recording." },
+          { p: "Parts with no original keep the ISO recording." },
+          { p: "When sending or exporting, choose the PGM audio, the camera originals, or both. Each camera has its own synced audio even when off air. With both selected, only the PGM is enabled. Enable the audio clips you need in your editor." },
         ],
       },
       {

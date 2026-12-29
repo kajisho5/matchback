@@ -5,7 +5,7 @@
   let total = 0;
   for (const [n] of CUTS) (cuts.push(total), (total += n));
   const rate = { num: 60000, den: 1001 };
-  const show = { generation: 1, name: "架空の公演", root: "/Volumes/SSD_A/架空の公演", ...rate, drop: true, bare: false, origin: 3032976, total, width: 1920, height: 1080, cameras: [1, 2, 3, 4, 5].map((n) => ({ n, name: `Camera ${n}` })), cuts, shots: CUTS.map((c) => c[1]), sound: true, notes: [{ ja: "ISO収録に、読み込めないファイルがあります：架空の公演 CAM 3 02.mp4", en: "Some files of the ISO recording can't be read: 架空の公演 CAM 3 02.mp4" }] };
+  const show = { generation: 1, name: "架空の公演", root: "/Volumes/SSD_A/架空の公演", ...rate, drop: true, bare: false, origin: 3032976, total, width: 1920, height: 1080, cameras: [1, 2, 3, 4, 5].map((n) => ({ n, name: `Camera ${n}` })), cuts, shots: CUTS.map((c) => c[1]), sound: true, audio_cameras: 3, notes: [{ ja: "ISO収録に、読み込めないファイルがあります：架空の公演 CAM 3 02.mp4", en: "Some files of the ISO recording can't be read: 架空の公演 CAM 3 02.mp4" }] };
   const info = { width: 1920, height: 1080, ...rate, seconds: 150, sound: true, uneven: false, interlaced: false, tc: null };
   const file = (id, name, camera, state, span, more = {}) => ({ id, name, path: `/Volumes/SSD_A/カメラ素材/${name}`, camera, state, note: { ja: "", en: "" }, used: true, info, span, shift: 0, points: 14, worst: 0.4, drift: -1.7, slips: [1, 0], overlap: 0, ...more });
   const files = [
@@ -28,6 +28,10 @@
     要確認あり: { files: [...files, undecided, ...broken.map((f) => ({ ...f, used: f.state === "failed" }))] },
     オフライン: { files: [...files, broken[1]] },
     そろった: { update: { version: "9.9.9", part: null } },
+    PGM音声なし: { show: { ...show, sound: false } },
+    元素材音声なし: { show: { ...show, audio_cameras: 0 } },
+    音声なし: { show: { ...show, sound: false, audio_cameras: 0 } },
+    ファイル出力: { davinci: { state: "missing" } },
     送った: { sent: { project: "冬の公演 編集", timeline: "架空の公演 元素材" } },
     送信中: { sending: "asking", update: { version: "9.9.9", part: null } },
     開けない素材: { trouble: { kind: "send", detail: { why: "cannot_open", files: ["C0001.MP4", "P1000417.MOV"] } } },
