@@ -10,7 +10,7 @@ use engine::{atem, cuts, folder, pgm, plan, resolve, show, words};
 use std::path::Path;
 use std::time::Instant;
 
-/// --layout tracks はマルチカムなし、embedded は内部にも音声を置く。
+/// --layout tracks はマルチカムなし、embedded はカメラ別WAVを除いて内部にも音声を置く。
 fn layout(args: &[String]) -> Layout {
     let Some(i) = args.iter().position(|s| s == "--layout") else { return Layout::default() };
     match args.get(i + 1).map(String::as_str) {

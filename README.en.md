@@ -64,7 +64,7 @@ When a new version is out, a button appears at the top of the window. One click 
 
 If an ISO recording has audio, you can export without a PGM video or camera originals. Choose “Separate camera WAV files” for WAVs with matching video names in `Audio Source Files`, or “Audio in ISO videos” for audio embedded in `Video ISO Files`. To avoid doubling the mix, only the longest ISO video recording has audio enabled on the edit timeline. Without a PGM video, sections that require the PGM picture, such as composites, are blank.
 
-For DaVinci, choose the audio when sending or exporting. The default puts audio on separate tracks. Choose “Multicam with audio inside and on separate tracks” to include it in each angle too. If the multicam clip will not open, “One track per camera (no multicam)” stacks the synced cameras without switcher cuts. With “PGM + camera originals”, only PGM audio starts enabled. Enable the camera audio clips you want to use. Send again to get a new timeline. Existing timelines stay unchanged.
+For DaVinci, choose the audio when sending or exporting. The default puts audio on separate tracks. Camera WAV files stay on the edit timeline only. For other sources, choose “Multicam with audio inside and on separate tracks” to include audio in each angle too. If the multicam clip will not open, “One track per camera (no multicam)” stacks the synced cameras without switcher cuts. With “PGM + camera originals”, only PGM audio starts enabled. Enable the camera audio clips you want to use. Send again to get a new timeline. Existing timelines stay unchanged.
 
 In the monitor, the ISO recording (or PGM, without one) is on the left and the original on the right. When the picture runs unbroken across the wipe, the clip is in sync.
 

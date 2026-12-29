@@ -28,7 +28,7 @@ SCENES = {
     "そろった：右クリック": ["right 3"], "そろった：設定": ["key Control+,"], "そろった：アプリについて": ["menu 3", "last"], "送信中：閉じる": ["key Control+Shift+W"],
     "そろった：音声": ["audio both"], "そろった：カメラ音声": ["davinci"], "音声の確認": [], "PGM音声なし": ["audio"], "元素材音声なし": ["audio"], "音声なし": ["audio"],
     "ISO収録のみ": ["davinci"], "ISO音声": ["audio iso"], "WAVのみ": ["audio"], "ISO動画のみ": ["audio"],
-    "ヘルプの窓": [],
+    "WAVのみ：DaVinci": ["davinci"], "ヘルプの窓": [],
 }
 # 英語の言葉は長い。はみ出さないかを、いちばん小さい窓でも見る
 SIZES = [(1440, 900), (1100, 680)]
@@ -202,14 +202,22 @@ def main():
                 page.goto(f"http://127.0.0.1:{web.server_address[1]}/?lang=ja&scene=" + quote(name))
                 page.locator("section[aria-live] button", has_text="Premiere" if kind == "premiere" else "DaVinci").first.click()
                 assert page.locator("dialog select:not(#timeline-layout)").input_value() == ("pgm" if kind == "premiere" else "both")
+                if mode == "wav" and kind != "premiere":
+                    page.locator("#timeline-layout").select_option("embedded")
                 page.locator("dialog select:not(#timeline-layout)").select_option(mode)
                 assert ("マルチカム内" in page.locator("dialog").inner_text()) == (kind != "premiere")
                 layout = "separate"
                 if kind != "premiere":
                     pick = page.locator("#timeline-layout")
                     assert pick.input_value() == "separate"
-                    layout = {"wav": "tracks", "iso": "embedded"}.get(mode, "separate")
-                    pick.select_option(layout)
+                    assert pick.locator('option[value="embedded"]').count() == (0 if mode == "wav" else 1)
+                    layout = "embedded" if mode == "iso" else "separate"
+                    if mode == "wav":
+                        assert "カメラ別WAVは編集用タイムライン" in page.locator("dialog").inner_text()
+                        if kind == "fcpxml":
+                            layout = "tracks"
+                    if layout != "separate":
+                        pick.select_option(layout)
                     if layout == "tracks":
                         assert "切り替えは入りません" in page.locator("dialog").inner_text()
                 page.locator("dialog button.go").click()
@@ -224,6 +232,9 @@ def main():
             page.locator("dialog button.go").click()
             page.wait_for_function("() => window.__asked.some(x => x.startsWith('write '))")
             assert f'"audio":"{mode}"' in page.evaluate("window.__asked.find(x => x.startsWith('write '))")
+        scene("WAVのみ：DaVinci")
+        assert page.locator("#timeline-layout").input_value() == "separate"
+        assert not page.locator('#timeline-layout option[value="embedded"]').count()
         scene("素材確認")
         assert "25%" in page.locator("section[aria-live]").inner_text()
         scene("そろった：音声")

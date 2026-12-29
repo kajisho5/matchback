@@ -102,7 +102,10 @@ pub(super) fn document(show: &Show, plan: &Plan, name: &str, multicam: &str, aud
     // 通常トラックでは本番全体に1つの土台を置く。音声も映像もその頭から数える。
     let mut bed = el("gap").a("name", "Gap").a("offset", t0).a("start", "0s").a("duration", at(show.total));
     let mut video_lane = 0;
-    let inputs = audio.inputs(plan).filter(|_| layout == Layout::Embedded);
+    // Resolveで別ファイルのWAVを内部にも置くと音声トラックが増え、マルチカムの操作時に異常終了する。
+    // 直接送信とファイル出力の両方で、WAVは編集用タイムラインだけに置く。
+    let embed = layout == Layout::Embedded && audio != Audio::Wav;
+    let inputs = audio.inputs(plan).filter(|_| embed);
     for (num, angle) in &plan.angles {
         if angle.pieces.is_empty() { continue }
         video_lane += 1;
@@ -122,7 +125,7 @@ pub(super) fn document(show: &Show, plan: &Plan, name: &str, multicam: &str, aud
                 bed = bed.c(clip.a("lane", video_lane));
                 continue;
             }
-            if layout == Layout::Embedded && audio.includes(p.kind) && m.channels() > 0 {
+            if embed && audio.includes(p.kind) && m.channels() > 0 {
                 clip = clip.all(sounds(&id, m, start, start, long, true));
             } else if let Some(parts) = inputs.and_then(|tracks| tracks.get(num)) {
                 // ISO側の音声はカメラの録画開始や補正とは別の時計で進む。
