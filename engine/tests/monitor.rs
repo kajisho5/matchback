@@ -98,3 +98,57 @@ fn 同じ名前で録り直しても別の動画を本線にしない() {
     std::fs::copy(root.join("Show 01.mov"), root.join("Show.mov")).unwrap();
     assert!(engine::atem::load(root).is_err());
 }
+
+#[test]
+#[ignore = "素材の作成にlavfi付きのFFmpegが必要"]
+fn 本線も元素材もなくても同名のカメラ別音声を書き出せる() {
+    use engine::export::{self, Audio, fcpxml, xmeml};
+    use std::fs;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let video = root.join("Video ISO Files");
+    let audio = root.join("Audio Source Files");
+    fs::create_dir(&video).unwrap();
+    fs::create_dir(&audio).unwrap();
+    let wav = audio.join("Stage CAM 1 01.WAV");
+    assert!(tools::ffmpeg().args(["-f", "lavfi", "-i", "color=size=64x64:rate=30:duration=2",
+        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2", "-c:v", "mpeg4", "-c:a", "pcm_s16le"])
+        .arg(video.join("Stage CAM 1 01.mov")).status().unwrap().success());
+    assert!(tools::ffmpeg().args(["-f", "lavfi", "-i", "sine=frequency=660:sample_rate=48000:duration=1",
+        "-ac", "2", "-c:a", "pcm_s24le", "-write_bext", "1", "-metadata", "time_reference=172800000"])
+        .arg(&wav).status().unwrap().success());
+    fs::copy(&wav, audio.join("unused.wav")).unwrap();
+    fs::write(root.join("Stage.drp"), serde_json::json!({
+        "videoMode":"1080p30", "masterTimecode":"01:00:00:00",
+        "mixEffectBlocks":[{"_index_":0,"onAir":true,"source":1}],
+        "sources":[{"_index_":1,"name":"Cam","type":"Video","file":"Video ISO Files/Stage CAM 1 01.mov"}]
+    }).to_string()).unwrap();
+    let show = engine::atem::load(root).unwrap();
+    let plan = engine::plan::build(&show, &[]);
+    assert!(show.program.is_empty());
+    assert_eq!(plan.wav_audio[&1][0].end, 30);
+    assert_eq!(plan.iso_audio[&1][0].end, 60);
+    assert_eq!(plan.media[&wav].start(), 108000);
+    let names = engine::words::names("test", false);
+    for mode in [Audio::Wav, Audio::Iso] {
+        assert!(mode.check(&plan).is_ok());
+        let xml = fcpxml::write_with_audio(&show, &plan, "test", "multi", mode);
+        assert!(!xml.contains("unused.wav") && !xml.contains("PGM"));
+        assert_eq!(xml.matches("<mc-angle ").count(), 1);
+        assert_eq!(xml.matches("<audio ").count(), 2);
+        assert_eq!(xml.contains("hasVideo=\"0\" audioRate=\"48000\""), mode == Audio::Wav);
+        let prem = xmeml::write_with_audio(&show, &plan, &names, mode);
+        assert_eq!(prem.contains("<depth>24</depth>"), mode == Audio::Wav);
+    }
+    fs::remove_file(&wav).unwrap();
+    let path = root.join("target.fcpxml");
+    fs::write(&path, "old").unwrap();
+    assert!(export::save(&show, &plan, &names, false, Audio::Wav, &path, |_| {}).is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "old");
+    export::save(&show, &plan, &names, false, Audio::Iso, &path, |_| {}).unwrap();
+    fs::write(&wav, "broken").unwrap();
+    let show = engine::atem::load(root).unwrap();
+    let plan = engine::plan::build(&show, &[]);
+    assert!(Audio::Wav.check(&plan).is_err());
+    assert!(Audio::Iso.check(&plan).is_ok());
+}

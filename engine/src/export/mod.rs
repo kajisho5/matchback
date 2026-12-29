@@ -15,6 +15,8 @@ pub enum Audio {
     Pgm,
     Originals,
     Both,
+    Wav,
+    Iso,
 }
 
 struct Track<'a> {
@@ -26,15 +28,41 @@ struct Track<'a> {
 impl Audio {
     fn includes(self, kind: Kind) -> bool {
         match kind {
-            Kind::Original => self != Self::Pgm,
-            Kind::Program => self != Self::Originals,
+            Kind::Original => matches!(self, Self::Originals | Self::Both),
+            Kind::Program => matches!(self, Self::Pgm | Self::Both),
             Kind::Iso => false,
         }
+    }
+
+    fn inputs(self, plan: &Plan) -> Option<&std::collections::BTreeMap<u32, Vec<Piece>>> {
+        match self {
+            Self::Wav => Some(&plan.wav_audio),
+            Self::Iso => Some(&plan.iso_audio),
+            _ => None,
+        }
+    }
+
+    /// 送信時に素材の開始TCを調べる対象。選んでいないWAVや差し替え済みのISOは入れない。
+    pub(crate) fn used(self, plan: &Plan) -> Vec<&crate::media::Media> {
+        let mut files = plan.used();
+        if let Some(inputs) = self.inputs(plan) {
+            files.extend(inputs.values().flatten().map(|p| &plan.media[&p.path]));
+            files.sort_by(|a, b| a.path.cmp(&b.path));
+            files.dedup_by(|a, b| a.path == b.path);
+        }
+        files
     }
 
     /// 映像と同じ断片を使い、カットやアングルの選択には連動させない。
     /// 元素材が途切れた区間のISO音声や、まだ位置の決まらない素材は入れない。
     fn tracks(self, plan: &Plan) -> Vec<Track<'_>> {
+        if let Some(inputs) = self.inputs(plan) {
+            // 複数のISOに同じミックスが入ることがある。最も長く収録された1台だけを有効にする。
+            let main = inputs.iter().rev().max_by_key(|(_, v)| v.iter().map(|p| p.end - p.start).sum::<i64>()).map(|(&n, _)| n);
+            return inputs.iter().map(|(&n, pieces)| Track {
+                camera: Some(n), pieces: pieces.iter().collect(), muted: self == Self::Iso && main != Some(n),
+            }).collect();
+        }
         let mut tracks = Vec::new();
         let numbers = std::iter::once(plan.program).chain(plan.angles.keys().copied().filter(|&n| n != plan.program));
         for n in numbers {
@@ -62,14 +90,32 @@ impl Audio {
         (pgm, tracks.len() - usize::from(pgm))
     }
 
+    /// 収録を開いたあとにWAVやISOが外れたり入れ替わったら、古い長さのまま使わない。
+    pub(crate) fn check_files(self, plan: &Plan) -> std::io::Result<()> {
+        for p in self.inputs(plan).into_iter().flat_map(|x| x.values().flatten()) {
+            if let Some(stamp) = plan.media[&p.path].stamp {
+                if crate::media::Stamp::read(&p.path) != Some(stamp) {
+                    return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, p.path.display().to_string()));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// 保存先を選んでいる間に素材が外れた場合も、無音のまま渡さない。
     pub fn check(self, plan: &Plan) -> Result<(), crate::words::Text> {
+        if let Some(inputs) = self.inputs(plan) {
+            if inputs.is_empty() {
+                return Err(crate::text!("選択した収録音声がありません。音声を選び直してください。", "The selected recording audio is unavailable. Choose the audio again."));
+            }
+            return Ok(());
+        }
         let (pgm, cameras) = Self::sources(plan);
         if self != Self::Pgm && cameras == 0 {
             return Err(crate::text!("同期した元素材に音声がありません。書き出す音声を選び直してください。", "No synced originals have audio. Choose the export audio again."));
         }
-        if self != Self::Originals && !pgm && cameras > 0 {
-            return Err(crate::text!("PGM収録に音声がありません。元素材の音声を選んでください。", "The PGM recording has no audio. Choose the originals instead."));
+        if self != Self::Originals && !pgm && (cameras > 0 || !plan.wav_audio.is_empty() || !plan.iso_audio.is_empty()) {
+            return Err(crate::text!("PGM収録に音声がありません。別の音声を選んでください。", "The PGM recording has no audio. Choose another audio source."));
         }
         Ok(())
     }
@@ -77,6 +123,7 @@ impl Audio {
 
 /// 画面からの書き出し。XMLが出来上がるまで保存先は開かない。
 pub fn save(show: &Show, plan: &Plan, names: &Names, premiere: bool, audio: Audio, path: &Path, mut progress: impl FnMut(u8)) -> std::io::Result<()> {
+    audio.check_files(plan)?;
     let xml = if premiere { xmeml::document(show, plan, names, audio) } else { fcpxml::document(show, plan, &names.timeline, &names.multicam, audio) };
     // 同じディスクで最後に置き換える。書き込みや置き換えの失敗時は元のXMLを残す。
     let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
@@ -98,7 +145,7 @@ mod tests {
     fn recording(streams: Vec<u32>) -> Show {
         let rate = Rate { num: 30, den: 1 };
         let media = |file: &str| Media {
-            stamp: None,
+            wave: None, stamp: None,
             path: file.into(), seconds: 10.0, rate, frames: 300, counted: true, size: (1920, 1080), tc: None,
             audio: streams.clone(), codec: "h264".into(), uneven: false, field: None, lead: 0.0, zero: 0.0, run_up: None,
         };
@@ -327,6 +374,51 @@ mod tests {
             next = p.end;
         }
         assert_eq!(next, show.total);
+    }
+
+    #[test]
+    fn 元素材に替わっても分割した収録の音声は元の位置を保つ() {
+        use crate::matching::{Found, How, Status};
+        let mut show = recording(vec![2]);
+        let mut files = Vec::new();
+        for n in 1..=2 {
+            let mut camera = crate::show::Camera { name: format!("Cam{n}"), ..Default::default() };
+            for (i, start) in [-30, 210, 440].into_iter().enumerate() {
+                let mut part = show.program[0].clone();
+                part.start = start;
+                part.media.path = format!("cam{n}-{i}.mov").into();
+                if n == 1 && i == 1 { part.media.audio.clear() }
+                camera.iso.push(part.clone());
+                if i == 1 { continue }
+                part.media.path.set_extension("wav");
+                part.media.wave = Some(crate::media::WaveFormat { hz: 48000, bits: 16, samples: 480000 });
+                camera.wav_parts.push(part);
+            }
+            show.cameras.insert(n, camera);
+            let mut m = show.program[0].media.clone();
+            m.frames = 640;
+            m.path = format!("external{n}.mov").into();
+            m.tc = Some("02:00:00:00".into());
+            files.push(Found { camera: Some(n), status: Status::Matched, how: How::Hand, lag: 1.0, ..Found::new(m) });
+        }
+        show.shots[0].source = Source::Camera(1);
+        show.shots[1].source = Source::Camera(2);
+        show.program.clear();
+        let plan = plan::build(&show, &files.iter().collect::<Vec<_>>());
+        assert_eq!(plan.wav_audio[&1].iter().map(|p| (p.start, p.end, p.src)).collect::<Vec<_>>(), [(0, 210, 30), (440, 600, 0)]);
+        assert_eq!(Audio::Wav.used(&plan).len(), 6);
+        assert_eq!(Audio::Originals.used(&plan).len(), 2);
+        assert_eq!(Audio::Iso.used(&plan).len(), 7);
+        let tracks = Audio::Iso.tracks(&plan);
+        assert!(tracks[0].muted && !tracks[1].muted);
+        let xml = fcpxml::write_with_audio(&show, &plan, "test", "multi", Audio::Wav);
+        let (angles, spine) = xml.split_once("<spine>").unwrap();
+        assert_eq!(angles.matches("<audio ").count(), 4);
+        assert_eq!(spine.matches("<audio ").count(), 4);
+        assert!(angles.contains("offset=\"7201s\" start=\"1s\" duration=\"7s\""));
+        assert!(angles.contains("offset=\"21647/3s\" start=\"0s\" duration=\"16/3s\""));
+        assert!(spine.contains("offset=\"10844/3s\" start=\"0s\" duration=\"16/3s\""));
+        assert!(!xml.contains("cam1-1.wav") && !xml.contains("enabled=\"0\""));
     }
 
     #[test]

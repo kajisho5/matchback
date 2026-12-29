@@ -274,10 +274,21 @@ pub fn load(given: &Path) -> Result<Show> {
         c.wav = c.iso.iter().filter_map(|p| Some((sound_beside(&root, &p.media.path)?, p.start))).collect();
     }
 
+    for camera in cameras.values_mut() {
+        for (path, start) in &camera.wav {
+            if let Some(media) = crate::media::probe_wave(path, clock) {
+                camera.wav_parts.push(Part { media, start: *start });
+            } else {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                notes.push(text!("読み込めないWAVを除きました：{name}", "Skipped an unreadable WAV file: {name}"));
+            }
+        }
+    }
+
     let any = &cameras.values().max_by_key(|c| c.iso.len()).unwrap().iso;
     let program = program_files(&drp, any, &clock, origin, &used)?;
     if program.is_empty() {
-        notes.push(text!("PGM収録が見つかりません。同期した元素材に音声があれば書き出せます。", "The PGM recording can't be found. Audio from synced originals can still be exported."));
+        notes.push(text!("PGM収録が見つかりません。書き出し時に使える音声を確認してください。", "The PGM recording can't be found. Check the available audio when exporting."));
     }
 
     if !program.is_empty() && program.iter().any(|p| p.media.channels() == 0) {

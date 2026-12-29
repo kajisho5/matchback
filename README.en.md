@@ -62,6 +62,8 @@ When a new version is out, a button appears at the top of the window. One click 
 2. **Drop the camera originals.** Folders from every camera can go in together.
 3. **Press Send to DaVinci.** The timeline is added to the open project. If DaVinci is not running, it opens and creates a new project.
 
+If an ISO recording has audio, you can export without a PGM video or camera originals. Choose “Separate camera WAV files” for WAVs with matching video names in `Audio Source Files`, or “Audio in ISO videos” for audio embedded in `Video ISO Files`. To avoid doubling the mix, only the longest ISO video recording has audio enabled on the edit timeline. Without a PGM video, sections that require the PGM picture, such as composites, are blank.
+
 For DaVinci, choose the audio when sending or exporting. Choose “PGM + camera originals” to include synced camera audio inside the multicam clip. The edit timeline starts with only PGM audio enabled. Enable the camera audio clips you want to use. Send again to get a new timeline. Existing timelines stay unchanged.
 
 In the monitor, the ISO recording (or PGM, without one) is on the left and the original on the right. When the picture runs unbroken across the wipe, the clip is in sync.

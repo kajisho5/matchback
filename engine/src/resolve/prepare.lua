@@ -34,6 +34,9 @@ if not home then out("busy", "window") return end
 out("project", kind(), pj:GetName(), made)
 out("place", home:GetUniqueId(), name)
 pool:SetCurrentFolder(home)
+-- 送信全体の残り時間は分からない。素材確認の本数だけをその都度知らせる。
+out("checking", 0)
+pcall(io.flush)
 for i, f in ipairs(A.files) do
   local halt = io.open(A.stop)
   if halt then
@@ -45,6 +48,7 @@ for i, f in ipairs(A.files) do
   local got = pool:ImportMedia({ f })
   local c = got and got[1]
   if c then out("clip", i, c:GetClipProperty("Start TC"), c:GetClipProperty("Drop frame"), c:GetClipProperty("FPS"), c:GetClipProperty("Frames")) else out("clip", i) end
+  pcall(io.flush)
 end
 -- 聞くために入れた物は片付ける（タイムラインの読み込みで、改めて正しく入る）
 local mine = home:GetClipList() or {}

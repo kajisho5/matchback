@@ -58,7 +58,16 @@ impl Stamp {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct WaveFormat {
+    pub hz: u32,
+    pub bits: u32,
+    pub samples: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Media {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wave: Option<WaveFormat>,
     #[serde(default)]
     pub stamp: Option<Stamp>,
     pub path: PathBuf,
@@ -158,6 +167,7 @@ pub fn probe(path: &Path) -> Result<Media> {
     };
     let kind = fmt["format_name"].as_str().unwrap_or("");
     Ok(Media {
+        wave: None,
         stamp: Stamp::read(path),
         path: path.to_path_buf(),
         seconds: frames as f64 / rate.fps(),
@@ -173,6 +183,37 @@ pub fn probe(path: &Path) -> Result<Media> {
         lead,
         zero: start(fmt).unwrap_or(0.0),
         run_up: matches!(kind, "mpegts" | "mpeg").then(|| run_up(path)),
+    })
+}
+
+/// ISOの映像に対応する別録りWAV。長さはサンプル数で読み、配置は収録のフレームで数える。
+pub fn probe_wave(path: &Path, clock: Clock) -> Option<Media> {
+    let mut c = ffprobe();
+    c.args(["-select_streams", "a:0", "-show_entries",
+        "stream=codec_name,channels,sample_rate,bits_per_sample,duration_ts,time_base:format=format_name:format_tags=time_reference",
+        "-of", "json"]).arg(path);
+    let d: Value = serde_json::from_slice(&read_all(c, &Stop::default()).ok()?).ok()?;
+    let a = &d["streams"][0];
+    let hz = num(&a["sample_rate"])? as u32;
+    let bits = num(&a["bits_per_sample"])? as u32;
+    let channels = num(&a["channels"])? as u32;
+    let samples = a["duration_ts"].as_i64()?;
+    if d["format"]["format_name"] != "wav" || hz == 0 || channels == 0 || samples <= 0 || a["time_base"] != format!("1/{hz}") {
+        return None;
+    }
+    let rate = clock.rate;
+    let seconds = samples as f64 / hz as f64;
+    // 分数レートでの1サンプル未満の丸めを除き、WAVの終端を越えない。
+    let frames = ((i128::from(samples) + 1) * i128::from(rate.num) / (i128::from(hz) * i128::from(rate.den))) as i64;
+    if frames < 1 { return None }
+    // BWFの時刻は素材側の開始TC。タイムラインの位置は対応するISO動画から取る。
+    let tc = num(&d["format"]["tags"]["time_reference"])
+        .map(|n| clock.tc((n / hz as f64 * rate.fps()).round() as i64));
+    Some(Media {
+        wave: Some(WaveFormat { hz, bits, samples }),
+        stamp: Stamp::read(path), path: path.into(), seconds, rate, frames, counted: true,
+        size: (0, 0), tc, audio: vec![channels], codec: a["codec_name"].as_str()?.into(),
+        uneven: false, field: None, lead: 0.0, zero: 0.0, run_up: None,
     })
 }
 

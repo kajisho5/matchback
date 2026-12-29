@@ -536,7 +536,14 @@ async fn write(c: Here<'_>, kind: String, path: PathBuf, audio: export::Audio, e
         log::write(&format!("export {kind} {}: {done:?}", path.display()));
         done
     }).await.map_err(std::io::Error::other).and_then(|r| r);
-    done.map_err(|e| c.app.change(|d| d.trouble = Some(Trouble::Export(text!("この場所には書き出せません。別の場所を選んでください。（{e}）", "The file can't be written here. Choose another location. ({e})")))))
+    done.map_err(|e| c.app.change(|d| {
+        let message = if e.kind() == std::io::ErrorKind::InvalidData && matches!(audio, export::Audio::Wav | export::Audio::Iso) {
+            text!("収録音声が変わったか見つかりません。収録を開き直してください。（{e}）", "A recording audio file changed or is missing. Reopen the recording. ({e})")
+        } else {
+            text!("この場所には書き出せません。別の場所を選んでください。（{e}）", "The file can't be written here. Choose another location. ({e})")
+        };
+        d.trouble = Some(Trouble::Export(message));
+    }))
 }
 
 // ---- プロジェクトファイル

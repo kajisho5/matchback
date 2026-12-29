@@ -69,6 +69,11 @@ pub struct Plan {
     pub holes: Vec<(u32, i64, i64)>,
     /// 録画が重なっていて使わなかったぶん (ファイル, フレーム数)
     pub overlaps: Vec<(PathBuf, i64)>,
+    /// 映像を元素材に替えた区間にも残す、収録時の音声候補。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub wav_audio: BTreeMap<u32, Vec<Piece>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub iso_audio: BTreeMap<u32, Vec<Piece>>,
     /// 使うファイルの素性
     pub media: BTreeMap<PathBuf, Media>,
 }
@@ -127,8 +132,25 @@ fn pieces_of(s: &Found, show: &Show, on: &[(i64, i64)]) -> (Vec<Piece>, Vec<Slip
 }
 
 pub fn build(show: &Show, found: &[&Found]) -> Plan {
-    let mut plan = Plan { angles: BTreeMap::new(), program: show.cameras.keys().max().unwrap_or(&0) + 1, cuts: vec![], slips: vec![], holes: vec![], overlaps: vec![], media: BTreeMap::new() };
+    let mut plan = Plan { wav_audio: BTreeMap::new(), iso_audio: BTreeMap::new(), angles: BTreeMap::new(), program: show.cameras.keys().max().unwrap_or(&0) + 1, cuts: vec![], slips: vec![], holes: vec![], overlaps: vec![], media: BTreeMap::new() };
     for (&cam, c) in &show.cameras {
+        // カメラの元素材のオフセットやクロック補正は、収録済みの音声には適用しない。
+        // 録り直しや分割の境目を越えず、欠けた所は別の音で埋めない。
+        for (i, iso) in c.iso.iter().enumerate() {
+            let until = c.iso.get(i + 1).map_or(show.total, |q| q.start.min(show.total)).min(iso.end());
+            let start = iso.start.max(0);
+            let mut add = |part: &crate::show::Part, tracks: &mut BTreeMap<u32, Vec<Piece>>| {
+                let end = until.min(part.end());
+                if end <= start || part.media.channels() == 0 { return }
+                let path = part.media.path.clone();
+                plan.media.insert(path.clone(), part.media.clone());
+                tracks.entry(cam).or_default().push(Piece { start, end, path, src: start - part.start, kind: Kind::Iso });
+            };
+            add(iso, &mut plan.iso_audio);
+            if let Some(wav) = c.wav_parts.iter().find(|w| w.start == iso.start && w.media.path.file_stem() == iso.media.path.file_stem()) {
+                add(wav, &mut plan.wav_audio);
+            }
+        }
         let on = show.shown(cam);
         let mut mine: Vec<&&Found> = found.iter().filter(|f| f.camera == Some(cam) && f.status == Status::Matched).collect();
         mine.sort_by(|a, b| b.lag.total_cmp(&a.lag));

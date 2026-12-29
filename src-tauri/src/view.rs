@@ -66,6 +66,8 @@ pub struct ShowView {
     pub sound: bool,
     /// 同期した元素材から音声を渡せるカメラの台数
     pub audio_cameras: usize,
+    pub wav_cameras: usize,
+    pub iso_cameras: usize,
     pub notes: Vec<Text>,
 }
 
@@ -131,6 +133,8 @@ pub fn view(d: &Desk) -> View {
         cuts: d.plan.as_ref().map(|p| p.cuts.iter().map(|c| c.start).collect()).unwrap_or_default(),
         shots: d.plan.as_ref().map(|p| p.cuts.iter().map(|c| c.angle.filter(|a| *a != p.program)).collect()).unwrap_or_default(),
         sound, audio_cameras,
+        wav_cameras: d.plan.as_ref().map_or(0, |p| p.wav_audio.len()),
+        iso_cameras: d.plan.as_ref().map_or(0, |p| p.iso_audio.len()),
         notes: s.notes.clone(),
     });
     View {

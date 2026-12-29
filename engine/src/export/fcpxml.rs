@@ -41,17 +41,18 @@ impl<'a> Shelf<'a> {
         if let Some(i) = self.assets.iter().position(|p| *p == path) {
             return (format!("a{}", i + 1), start, m);
         }
-        let format = self.format(m.size, m.rate);
         self.assets.push(path);
         let id = format!("a{}", self.assets.len());
         let mut e = el("asset")
             .a("id", &id)
             .a("name", m.name())
             .a("start", start)
-            .a("duration", Sec::frames(m.frames, m.rate))
-            .a("hasVideo", 1)
-            .a("hasAudio", u8::from(m.channels() > 0))
-            .a("format", format);
+            .a("hasAudio", u8::from(m.channels() > 0));
+        e = if let Some(w) = &m.wave {
+            e.a("duration", Sec::new(w.samples.into(), w.hz.into())).a("hasVideo", 0).a("audioRate", w.hz)
+        } else {
+            e.a("duration", Sec::frames(m.frames, m.rate)).a("hasVideo", 1).a("format", self.format(m.size, m.rate))
+        };
         if m.channels() > 0 {
             e = e.a("audioSources", m.audio.len()).a("audioChannels", m.channels());
         }
@@ -61,11 +62,11 @@ impl<'a> Shelf<'a> {
 }
 
 /// 最初の音声は映像の下、音声だけのクリップでは主段。別ストリームの音声はさらに下に置く。
-/// 映像と同じファイルの同じ時刻を参照する。素材の開始TCを二重に足さない。
-fn sounds<'a>(id: &'a str, m: &'a Media, start: Sec, long: Sec, with_video: bool) -> impl Iterator<Item = El> + 'a {
+/// offsetは親クリップ上の位置、startは音声ファイルの中の位置。
+fn sounds<'a>(id: &'a str, m: &'a Media, offset: Sec, start: Sec, long: Sec, with_video: bool) -> impl Iterator<Item = El> + 'a {
     m.audio.iter().enumerate().map(move |(i, _)| {
         let lane = i + usize::from(with_video);
-        let mut e = el("audio").a("ref", id).a("offset", start).a("start", start).a("duration", long).a("role", "dialogue");
+        let mut e = el("audio").a("ref", id).a("offset", offset).a("start", start).a("duration", long).a("role", "dialogue");
         if lane > 0 { e = e.a("lane", -(lane as i64)) }
         if i > 0 { e = e.a("srcID", i + 1) }
         e
@@ -93,7 +94,9 @@ pub(super) fn document(show: &Show, plan: &Plan, name: &str, multicam: &str, aud
     let base = shelf.format(show.size(), rate);
 
     let mut cam = el("multicam").a("format", &base).a("tcStart", t0).a("tcFormat", drop);
+    let inputs = audio.inputs(plan);
     for (num, angle) in &plan.angles {
+        if angle.pieces.is_empty() { continue }
         let mut lane = el("mc-angle").a("name", &angle.name).a("angleID", format!("angle{num}"));
         let mut now = 0;
         for p in &angle.pieces {
@@ -107,7 +110,17 @@ pub(super) fn document(show: &Show, plan: &Plan, name: &str, multicam: &str, aud
             let mut clip = el("clip").a("name", m.name()).a("offset", at(p.start)).a("duration", long).a("start", start).a("format", format).a("tcFormat", form(m.drop())).c(video);
             // マルチカムを開いたときには各アングルの音を残す。ミュートは編集用タイムラインだけ。
             if audio.includes(p.kind) && m.channels() > 0 {
-                clip = clip.all(sounds(&id, m, start, long, true));
+                clip = clip.all(sounds(&id, m, start, start, long, true));
+            } else if let Some(parts) = inputs.and_then(|tracks| tracks.get(num)) {
+                // ISO側の音声はカメラの録画開始や補正とは別の時計で進む。
+                let first = parts.partition_point(|q| q.end <= p.start);
+                for q in parts[first..].iter().take_while(|q| q.start < p.end) {
+                    let (a, b) = (p.start.max(q.start), p.end.min(q.end));
+                    let (aid, origin, source) = shelf.asset(&q.path);
+                    let offset = start + at(a - p.start);
+                    let from = origin + at(q.src + a - q.start);
+                    clip = clip.all(sounds(&aid, source, offset, from, at(b - a), true));
+                }
             }
             lane = lane.c(clip);
             now = p.end;
@@ -116,19 +129,20 @@ pub(super) fn document(show: &Show, plan: &Plan, name: &str, multicam: &str, aud
     }
 
     // 音声はカメラ別のレーンに置き、各断片の頭が入るカットにつなぐ。
+    let has_video = |angle: u32| !plan.angles[&angle].pieces.is_empty();
     let mut sound = BTreeMap::new();
     for (i, track) in audio.tracks(plan).into_iter().enumerate() {
         let lane = -(i as i64 + 1);
         for p in track.pieces {
             let (id, s0, m) = shelf.asset(&p.path);
             let Some(cut) = plan.cuts.get(plan.cuts.partition_point(|c| c.end <= p.start)) else { continue };
-            let offset = if cut.angle.is_some() { t0 + at(p.start) } else { at(p.start - cut.start) };
+            let offset = if cut.angle.is_some_and(has_video) { t0 + at(p.start) } else { at(p.start - cut.start) };
             let start = s0 + Sec::frames(p.src, m.rate);
             let long = at(p.end - p.start);
-            let inner = sounds(&id, m, start, long, false);
+            let inner = sounds(&id, m, start, start, long, false);
             let name = track.camera.map_or_else(|| "Program Audio".into(), |n| format!("{} · {}", plan.angles[&n].name, m.name()));
             let mut clip = el("clip").a("name", name).a("lane", lane).a("offset", offset).a("start", start).a("duration", long);
-            if track.camera.is_some() {
+            if m.wave.is_none() && track.camera.is_some() {
                 clip = clip.a("format", shelf.format(m.size, m.rate)).a("tcFormat", form(m.drop()));
             } else {
                 clip = clip.a("tcFormat", drop);
@@ -141,7 +155,7 @@ pub(super) fn document(show: &Show, plan: &Plan, name: &str, multicam: &str, aud
     for c in &plan.cuts {
         let long = at(c.end - c.start);
         let audio = sound.remove(&c.start).unwrap_or_default();
-        let Some(num) = c.angle else {
+        let Some(num) = c.angle.filter(|&n| has_video(n)) else {
             spine = spine.c(el("gap").a("name", "Gap").a("offset", t0 + at(c.start)).a("start", "0s").a("duration", long).all(audio));
             continue;
         };

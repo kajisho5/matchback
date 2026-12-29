@@ -1,7 +1,7 @@
 //! 開発と検査のための、画面の無い matchback。配るアプリには入れない。
 //!
-//! 同期する: matchback-cli ISO収録のフォルダかPGM収録のファイル 元素材のフォルダ [--fcpxml 出力] [--premiere 出力] [--audio pgm|originals|both] [--json 出力]
-//! 送る:     matchback-cli send 答え.json open|new 作業用のフォルダ [--audio pgm|originals|both] [--expect プロジェクト名] [--move 手元の場所 送り先での場所] [--stop-after 秒]
+//! 同期する: matchback-cli ISO収録のフォルダかPGM収録のファイル 元素材のフォルダ [--fcpxml 出力] [--premiere 出力] [--audio pgm|originals|both|wav|iso] [--json 出力]
+//! 送る:     matchback-cli send 答え.json open|new 作業用のフォルダ [--audio pgm|originals|both|wav|iso] [--expect プロジェクト名] [--move 手元の場所 送り先での場所] [--stop-after 秒]
 //! 見る:     matchback-cli look 作業用のフォルダ
 use engine::export::{self, Audio};
 use engine::matching::{Found, Matcher, Status, settle, settle_bare};
@@ -16,8 +16,10 @@ fn audio(args: &[String]) -> Audio {
         Some("originals") => Audio::Originals,
         Some("both") => Audio::Both,
         Some("pgm") => Audio::Pgm,
+        Some("wav") => Audio::Wav,
+        Some("iso") => Audio::Iso,
         _ => {
-            eprintln!("--audio は pgm、originals、both のいずれかを指定してください。");
+            eprintln!("--audio は pgm、originals、both、wav、iso のいずれかを指定してください。");
             std::process::exit(2);
         }
     }
@@ -31,7 +33,7 @@ fn main() {
         _ => {}
     }
     if args.len() < 2 {
-        eprintln!("使い方: matchback-cli ISO収録のフォルダ 元素材のフォルダ [--fcpxml 出力] [--premiere 出力] [--audio pgm|originals|both] [--json 出力]");
+        eprintln!("使い方: matchback-cli ISO収録のフォルダ 元素材のフォルダ [--fcpxml 出力] [--premiere 出力] [--audio pgm|originals|both|wav|iso] [--json 出力]");
         std::process::exit(2);
     }
     if let Err(e) = run(&args) {
@@ -86,7 +88,7 @@ fn run(args: &[String]) -> engine::trouble::Result<()> {
     }
     let heard = show.clone();
     let m = Matcher::new(&heard, &stop, &|_| {})?;
-    println!("  PGMの音声を解析した {:.1}秒", t.elapsed().as_secs_f64());
+    println!("  収録の音声を解析した {:.1}秒", t.elapsed().as_secs_f64());
     let mut found: Vec<Found> = vec![];
     // 前の答えの同期を使い、カットの検出だけをやり直す（検査用）
     if let Some(p) = opt("--from") {

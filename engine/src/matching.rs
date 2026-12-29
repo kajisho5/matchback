@@ -538,7 +538,7 @@ fn sound_only(p: &std::path::Path) -> Option<Media> {
     let s = String::from_utf8(crate::tools::read_all(c, &Stop::default()).ok()?).ok()?;
     let (ch, sec) = s.trim().split_once(',')?;
     Some(Media {
-        stamp: None,
+        wave: None, stamp: None,
         path: p.to_path_buf(),
         seconds: sec.trim_end_matches(',').parse().unwrap_or(0.0),
         rate: crate::timecode::Rate { num: 1, den: 1 },
@@ -698,7 +698,7 @@ mod tests {
     use crate::timecode::Rate;
 
     fn found(hits: Vec<(f64, f64)>) -> Found {
-        let media = Media { stamp: None, path: "a.mov".into(), seconds: 600.0, rate: Rate { num: 60000, den: 1001 }, frames: 36000, counted: true, size: (1920, 1080), tc: None, audio: vec![], codec: "h264".into(), uneven: false, field: None, lead: 0.0, zero: 0.0, run_up: None };
+        let media = Media { wave: None, stamp: None, path: "a.mov".into(), seconds: 600.0, rate: Rate { num: 60000, den: 1001 }, frames: 36000, counted: true, size: (1920, 1080), tc: None, audio: vec![], codec: "h264".into(), uneven: false, field: None, lead: 0.0, zero: 0.0, run_up: None };
         let mut f = Found::new(media);
         f.camera = Some(1);
         f.hits = hits.into_iter().map(|(at, lag)| Hit { at, lag, score: 0.99, second: 0.5, motion: 5.0 }).collect();

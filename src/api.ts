@@ -11,7 +11,7 @@ export type Fill = "original" | "live" | "undecided";
 export type Bar = { a: number; b: number; fill: Fill; file: number | null };
 export type Lanes = { rev: number; cameras: Record<string, Bar[]>; air: Bar[] };
 
-export type ExportAudio = "pgm" | "originals" | "both";
+export type ExportAudio = "pgm" | "originals" | "both" | "wav" | "iso";
 
 export type Show = Rate & {
   generation: number;
@@ -32,6 +32,8 @@ export type Show = Rate & {
   /** PGMの音声があるか */
   sound: boolean;
   audio_cameras: number;
+  wav_cameras: number;
+  iso_cameras: number;
   notes: Text[];
 };
 
@@ -61,7 +63,7 @@ export type DaVinci =
   | { state: "missing" | "closed" | "silent" }
   | { state: "open"; version: string; project: string | null; fps: string; rendering: boolean };
 
-export type Step = "opening" | "rendering" | "window" | "asking" | "loading";
+export type Step = "opening" | "rendering" | "window" | "asking" | "loading" | { checking: { done: number; total: number } };
 
 export type SendProblem =
   | { why: "cancelled" | "missing" | "refused" | "quit" | "stuck" | "unsaved" }

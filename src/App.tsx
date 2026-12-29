@@ -293,7 +293,7 @@ function Bench({ view, show, lanes, over, recents, commands, title, told, save, 
   const deliver = (mode: ExportAudio) => {
     if (!output) return;
     setOutput(null);
-    if (show.sound && show.audio_cameras > 0) {
+    if (Number(show.sound) + Number(!!show.audio_cameras) + Number(!!show.wav_cameras) + Number(!!show.iso_cameras) > 1) {
       setLastAudio((last) => ({ ...last, [output === "premiere" ? "premiere" : "davinci"]: mode }));
     }
     if (output !== "send") return void write(output, mode);

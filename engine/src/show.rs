@@ -66,6 +66,9 @@ pub struct Camera {
     pub iso: Vec<Part>,
     /// そのカメラの入力の音（映像とは別のファイル）。(ファイル, 始まりのフレーム)
     pub wav: Vec<(PathBuf, i64)>,
+    /// 書き出し用に長さとチャンネル数を確認できたWAV。設計図を作り直すたびに読み直さない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wav_parts: Vec<Part>,
 }
 
 impl Show {

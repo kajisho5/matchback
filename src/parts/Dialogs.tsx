@@ -130,25 +130,31 @@ export function AudioDialog({ show, output, initial, deliver, close }: {
   const w = t.exportAudio;
   const [choice, setChoice] = useState(initial);
   const cameras = show.audio_cameras;
-  const mode = !cameras ? "pgm" : !show.sound ? "originals" : choice;
-  const options = show.sound && cameras > 0;
-  const silent = !show.sound && !cameras;
+  const options: ExportAudio[] = [];
+  if (show.sound) options.push("pgm");
+  if (cameras) options.push("originals");
+  if (cameras && show.sound) options.push("both");
+  if (show.wav_cameras) options.push("wav");
+  if (show.iso_cameras) options.push("iso");
+  const mode = options.includes(choice) ? choice : options[0] ?? "pgm";
+  const silent = options.length === 0;
+  const info = { pgm: w.pgm, originals: w.originals(cameras), both: w.both(cameras), wav: w.wav(show.wav_cameras), iso: w.iso(show.iso_cameras) };
   const say: Say = {
     title: w.title,
     body: (
       <div className="mt-4">
-        {options ? (
+        {options.length > 1 ? (
           <div className="relative">
             <select aria-label={w.title} className="menu" value={mode} onChange={(e) => setChoice(e.target.value as ExportAudio)}>
-              {(["pgm", "originals", "both"] as const).map((m) => <option key={m} value={m}>{w.labels[m]}</option>)}
+              {options.map((m) => <option key={m} value={m}>{w.labels[m]}</option>)}
             </select>
             <span className="pointer-events-none absolute top-1.5 right-2"><Icon n="down" s={12} /></span>
           </div>
         ) : (
-          <p className="text-warn">{silent ? w.silent : cameras ? w.noPgm : w.noOriginals}</p>
+          <p className={silent ? "text-warn" : ""}>{silent ? w.silent : w.labels[mode]}</p>
         )}
-        {!silent && <p className="mt-3 text-sub" aria-live="polite">{mode === "pgm" ? w.pgm : mode === "both" ? w.both(cameras) : w.originals(cameras)}</p>}
-        {!silent && output !== "premiere" && <p className="mt-3" aria-live="polite">{mode === "pgm" ? w.pgmAngle : w.cameraAngles}</p>}
+        {!silent && <p className="mt-3 text-sub" aria-live="polite">{info[mode]}</p>}
+        {!silent && output !== "premiere" && <p className="mt-3" aria-live="polite">{mode === "pgm" ? w.pgmAngle : mode === "iso" || mode === "wav" ? w.inputAngles : w.cameraAngles}</p>}
       </div>
     ),
     buttons: [{ label: t.cancel, run: close }, { label: output === "send" ? t.next.send : t.next[output], go: true, run: () => deliver(mode) }],

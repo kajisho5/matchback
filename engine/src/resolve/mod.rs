@@ -13,7 +13,7 @@ use crate::timecode::Rate;
 use crate::tools::{Running, Stop, command};
 use crate::words::{Text, names};
 use serde::{Deserialize, Serialize};
-use std::io::Read;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -60,6 +60,8 @@ pub enum Step {
     Window,
     /// 素材をDaVinciに確かめてもらっている
     Asking,
+    /// 素材確認の本数。タイムラインの読み込みは含まない。
+    Checking { done: usize, total: usize },
     /// 読み込んでいる
     Loading,
 }
@@ -135,9 +137,9 @@ impl Talk {
 
     /// 命令を渡して、返ってきた行を集める。
     ///
-    /// `slow` は、返事に少し時間がかかっているときに1回だけ呼ぶ。`tidy` は、途中で切ると作りかけが残る命令。
+    /// `progress` は確認できた本数が変わるたびに呼ぶ。`tidy` は、途中で切ると作りかけが残る命令。
     /// やめるときは合図のファイルを置いて、DaVinciの側で片付けて終わるのを待つ。
-    fn ask(&self, with: &str, body: &str, limit: Duration, stop: &Stop, tidy: bool, slow: &dyn Fn()) -> Result<Answer, Problem> {
+    fn ask(&self, with: &str, body: &str, limit: Duration, stop: &Stop, tidy: bool, progress: &dyn Fn(usize)) -> Result<Answer, Problem> {
         let (file, flag) = (self.desk.join("ask.lua"), self.desk.join("stop"));
         let _ = std::fs::remove_file(&flag);
         let text = format!("local A = {{ stop = {}, {with} }}\n{}\n{body}", lua(&place(&flag)), include_str!("common.lua"));
@@ -146,14 +148,11 @@ impl Talk {
         let mut c = command(&self.fuscript);
         c.args(["-l", "lua"]).arg(&file);
         let mut run = Running::start(c).map_err(|e| bad(e.to_string()))?;
-        let mut pipe = run.take_out();
-        let read = std::thread::spawn(move || {
-            let mut s = Vec::new();
-            let _ = pipe.read_to_end(&mut s);
-            s
-        });
+        let pipe = BufReader::new(run.take_out());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let read = std::thread::spawn(move || read_answer(pipe, |n| { let _ = tx.send(n); }));
         let t = Instant::now();
-        let (mut told, mut asked) = (false, None);
+        let mut asked = None;
         while !read.is_finished() {
             if stop.stopped() {
                 if !tidy || asked.is_some_and(|a: Instant| a.elapsed() > Duration::from_secs(20)) {
@@ -164,23 +163,37 @@ impl Talk {
                     asked = Some(Instant::now());
                 }
             }
-            if !told && t.elapsed() > Duration::from_millis(700) {
-                told = true;
-                slow();
+            if let Some(n) = rx.try_iter().last() {
+                progress(n);
             }
             if t.elapsed() > limit {
                 return Ok(vec![vec!["silent".into()]]);
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        let raw = read.join().unwrap_or_default();
+        let mut out = read.join().unwrap_or_default();
         let said = run.said();
-        let mut out = read_lines(&raw);
         if !said.is_empty() {
             out.push(vec!["error".into(), said]);
         }
         Ok(out)
     }
+}
+
+/// 返事を最後まで集めながら、完了した素材の番号を先に画面へ返す。
+fn read_answer(mut pipe: impl BufRead, mut progress: impl FnMut(usize)) -> Answer {
+    let mut line = Vec::new();
+    let mut answer = Vec::new();
+    while let Ok(1..) = pipe.read_until(b'\n', &mut line) {
+        for fields in read_lines(&line) {
+            if matches!(fields[0].as_str(), "checking" | "clip") {
+                if let Some(n) = fields.get(1).and_then(|s| s.parse().ok()) { progress(n) }
+            }
+            answer.push(fields);
+        }
+        line.clear();
+    }
+    answer
 }
 
 /// 「@@名前<TAB>値…」の行だけを拾う。ほかの行は、DaVinciが勝手に出すお知らせ
@@ -210,7 +223,7 @@ pub fn look(desk: &Path) -> Now {
     if !system::ready() {
         return Now::Silent;
     }
-    let Ok(a) = talk.ask("", include_str!("look.lua"), Duration::from_secs(10), &Stop::default(), false, &|| {}) else { return Now::Silent };
+    let Ok(a) = talk.ask("", include_str!("look.lua"), Duration::from_secs(10), &Stop::default(), false, &|_| {}) else { return Now::Silent };
     let Some(p) = get(&a, "project") else { return Now::Silent };
     Now::Open {
         version: get(&a, "product").map(|v| v.at(1).to_string()).unwrap_or_default(),
@@ -277,7 +290,7 @@ pub fn send(o: &Order, tell: &dyn Fn(Step), stop: &Stop) -> Result<Sent, Problem
         // 起動の途中に話しかけると落ちるので、画面が出るまでは待つだけにする
         let mut so_far = None;
         if system::ready() {
-            let a = talk.ask("", include_str!("look.lua"), Duration::from_secs(20), stop, false, &|| {})?;
+            let a = talk.ask("", include_str!("look.lua"), Duration::from_secs(20), stop, false, &|_| {})?;
             if let Some(p) = get(&a, "project") {
                 // 起動の途中でも返事は来る。そのときは、何も無い無題のプロジェクトとページの名前が返る
                 let blank = matches!(p.at(0), "none" | "empty");
@@ -304,7 +317,13 @@ pub fn send(o: &Order, tell: &dyn Fn(Step), stop: &Stop) -> Result<Sent, Problem
     };
 
     // 2. 送り先を用意して、素材のタイムコードを確かめる。手がふさがっていれば、空くまで待つ
-    let used: Vec<Media> = o.plan.used().into_iter().cloned().collect();
+    if let Err(e) = o.audio.check_files(o.plan) {
+        return Err(Problem::Failed { project: String::new(), detail: text!(
+            "収録音声が変わったか見つかりません。収録を開き直してください。（{e}）",
+            "A recording audio file changed or is missing. Reopen the recording. ({e})"
+        ) });
+    }
+    let used: Vec<Media> = o.audio.used(o.plan).into_iter().cloned().collect();
     let files: Vec<String> = used.iter().map(|m| lua(&place(&m.path))).collect();
     let names = names(&o.show.name, o.en);
     let with = format!(
@@ -318,7 +337,9 @@ pub fn send(o: &Order, tell: &dyn Fn(Step), stop: &Stop) -> Result<Sent, Problem
     // 手がふさがっている間は「待っている」と出し続け、動き出したら切り替える
     tell(Step::Asking);
     let ready = loop {
-        let a = talk.ask(&with, include_str!("prepare.lua"), Duration::from_secs(600), stop, true, &|| tell(Step::Asking))?;
+        let a = talk.ask(&with, include_str!("prepare.lua"), Duration::from_secs(600), stop, true, &|done| {
+            if !files.is_empty() && done <= files.len() { tell(Step::Checking { done, total: files.len() }) }
+        })?;
         if get(&a, "stopped").is_some() {
             return Err(Problem::Cancelled);
         }
@@ -351,7 +372,7 @@ pub fn send(o: &Order, tell: &dyn Fn(Step), stop: &Stop) -> Result<Sent, Problem
     let (id, name) = get(&ready, "place").map(|p| (p.at(0).to_string(), p.at(1).to_string())).unwrap_or_default();
     // ここから先でやめるときは、用意した場所を片付ける
     let give_up = |p: Problem| {
-        let _ = talk.ask(&format!("place = {}", lua(&id)), include_str!("clean.lua"), Duration::from_secs(30), &Stop::default(), true, &|| {});
+        let _ = talk.ask(&format!("place = {}", lua(&id)), include_str!("clean.lua"), Duration::from_secs(30), &Stop::default(), true, &|_| {});
         Err(p)
     };
 
@@ -360,6 +381,8 @@ pub fn send(o: &Order, tell: &dyn Fn(Step), stop: &Stop) -> Result<Sent, Problem
     let mut refused = vec![];
     for l in ready.iter().filter(|l| l[0] == "clip") {
         let Some(m) = l.get(1).and_then(|i| i.parse::<usize>().ok()).and_then(|i| used.get(i.wrapping_sub(1))) else { continue };
+        // 音声だけの素材は、読み込めても開始TCが空のことを許す。読み込み失敗（番号だけ）とは区別する。
+        if m.wave.is_some() && l.len() >= 5 && l[2].is_empty() { continue }
         let Some(tc) = l.get(2).filter(|t| !t.is_empty()) else {
             refused.push(m.name());
             continue;
@@ -389,7 +412,7 @@ pub fn send(o: &Order, tell: &dyn Fn(Step), stop: &Stop) -> Result<Sent, Problem
         lua(&place(&file)),
         lua(&place(&o.show.root))
     );
-    let a = talk.ask(&with, include_str!("import.lua"), Duration::from_secs(1800), &Stop::default(), true, &|| {})?;
+    let a = talk.ask(&with, include_str!("import.lua"), Duration::from_secs(1800), &Stop::default(), true, &|_| {})?;
     if get(&a, "done").is_none() {
         if system::running().is_none() {
             return Err(Problem::Quit);
@@ -441,6 +464,16 @@ mod tests {
             let answer = read_lines(format!("@@audio_tracks\t{reply}\r\n@@done\tproject").as_bytes());
             assert_eq!(check_audio(&answer, expected).is_some(), warn);
         }
+    }
+
+    #[test]
+    fn 素材確認は返ってきた本数で進めて開始時刻の返事も残す() {
+        let raw = b"notice\r\n@@checking\t0\r\n@@clip\t1\t01:00:00:00\t0\n@@clip\t2\n@@ready\t0";
+        let mut counts = vec![];
+        let answer = read_answer(BufReader::with_capacity(2, &raw[..]), |n| counts.push(n));
+        assert_eq!(counts, [0, 1, 2]);
+        assert_eq!(answer, read_lines(raw));
+        assert_eq!(serde_json::to_string(&Step::Checking { done: 2, total: 4 }).unwrap(), r#"{"checking":{"done":2,"total":4}}"#);
     }
 
     #[test]

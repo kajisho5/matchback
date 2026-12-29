@@ -61,9 +61,13 @@ impl Doc<'_> {
         }
         self.files.push(path.to_path_buf());
         let m = &self.plan.media[path];
-        let mut inside = el("media").c(el("video").c(look(m.size, m.rate, m.field)));
+        let mut inside = el("media");
+        if m.wave.is_none() {
+            inside = inside.c(el("video").c(look(m.size, m.rate, m.field)));
+        }
         if m.channels() > 0 {
-            inside = inside.c(el("audio").c(el("samplecharacteristics").t("depth", 16).t("samplerate", 48000)).t("channelcount", m.channels()));
+            let (depth, hz) = m.wave.as_ref().map_or((16, 48000), |w| (w.bits, w.hz));
+            inside = inside.c(el("audio").c(el("samplecharacteristics").t("depth", depth).t("samplerate", hz)).t("channelcount", m.channels()));
         }
         el("file")
             .a("id", format!("file-{}", self.files.len()))

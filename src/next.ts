@@ -20,11 +20,20 @@ export function next(v: View, to: "open" | "new", chosen: number | null): Next {
   if (v.opening) return { mark: "working", text: w.opening, buttons: [], far: [] };
   if (!v.show) return { mark: "next", text: w.recording(v.held), buttons: [pick(), { act: "pick-pgm", label: w.choosePgm }], far: [] };
   // 読み込みの途中で止めると中身が欠けるので、そこだけは待ってもらう
+  if (v.sending && typeof v.sending === "object") {
+    const { done, total } = v.sending.checking;
+    return { mark: "working", text: w.checkingMedia(done, total), part: done / total, buttons: [{ act: "stop", label: t.cancel }], far: [] };
+  }
   if (v.sending) return { mark: "working", text: w.step[v.sending], part: null, buttons: v.sending === "loading" ? [] : [{ act: "stop", label: t.cancel }], far: [] };
 
   const used = v.files.filter(usable);
   const left = used.filter(busy);
   const gone = v.files.find((f) => f.used && f.state === "gone");
+  if (!v.show.bare && !v.files.length && (v.show.wav_cameras || v.show.iso_cameras)) {
+    if (v.sent && !v.changed) return { mark: "done", text: w.sent(v.sent.project, v.sent.timeline), buttons: [], far: [{ act: "send", label: w.again }, premiere()] };
+    const target = finish(v, to);
+    return { mark: "next", text: target.buttons.length > 1 ? target.text : w.isoReady, buttons: [pick()], far: [send(v), ...target.buttons.slice(1), premiere()] };
+  }
   if (used.length === 0 && !gone) return { mark: "next", text: v.files.length === 0 ? w.originals : w.unusable, buttons: [pick()], far: [] };
   if (v.paused && left.length > 0) return { mark: "next", text: w.paused(left.length), buttons: [{ act: "resume", label: w.resume, go: true }], far: [send(v, w.waitRest)] };
   if (left.length > 0 || (v.job && !v.cutting)) {

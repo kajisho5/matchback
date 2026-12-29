@@ -3,7 +3,7 @@ import type { File, View } from "./api";
 import { blocked, next } from "./next";
 import { speak, t } from "./words";
 
-const show = { generation: 1, name: "架空公演", root: "/a", num: 60000, den: 1001, drop: true, bare: false, origin: 0, total: 9000, width: 1920, height: 1080, cameras: [{ n: 1, name: "Camera 1" }], cuts: [0], shots: [1], sound: true, audio_cameras: 1, notes: [] };
+const show = { generation: 1, name: "架空公演", root: "/a", num: 60000, den: 1001, drop: true, bare: false, origin: 0, total: 9000, width: 1920, height: 1080, cameras: [{ n: 1, name: "Camera 1" }], cuts: [0], shots: [1], sound: true, audio_cameras: 1, wav_cameras: 0, iso_cameras: 0, notes: [] };
 const file = (id: number, state: File["state"], more: Partial<File> = {}): File => ({ id, name: `C${id}.MP4`, path: `/b/C${id}.MP4`, camera: 1, state, note: { ja: "", en: "" }, used: true, info: null, span: [0, 100], shift: 0, points: 5, worst: 0.2, drift: null, slips: [0, 0], overlap: 0, ...more });
 const view = (more: Partial<View> = {}): View => ({ rev: 1, opening: false, held: 0, ask: false, show, files: [], lanes: 1, job: null, paused: false, ready: true, cutting: false, davinci: { state: "closed" }, sending: null, sent: null, changed: false, trouble: null, update: { checking: false, installing: false, version: null, part: null }, project: null, undo: false, redo: false, ...more });
 const go = (n: ReturnType<typeof next>) => [...n.buttons, ...n.far].filter((b) => b.go).map((b) => b.label);
@@ -42,6 +42,23 @@ describe("次は", () => {
     expect(t.status.fill.live).toBe("On PGM");
     speak("ja", false);
     expect(t.status.fill.live).toBe("ISO収録のまま");
+  });
+
+  it("PGMも元素材もないときに収録の音声とISO映像を渡せる", () => {
+    for (const [wav_cameras, iso_cameras] of [[4, 0], [0, 4], [4, 4]]) {
+      const v = view({ show: { ...show, sound: false, audio_cameras: 0, wav_cameras, iso_cameras } });
+      const line = next(v, "open", null);
+      expect(blocked(line)).toBeUndefined();
+      expect(line.far.map((b) => b.act)).toEqual(["send", "premiere"]);
+      expect(blocked(next({ ...v, show: { ...v.show!, bare: true } }, "open", null))).toBeDefined();
+    }
+  });
+
+  it("DaVinciの素材確認だけ本数と進捗を表示する", () => {
+    const n = next(view({ sending: { checking: { done: 2, total: 8 } } }), "open", null);
+    expect(n.part).toBe(0.25);
+    expect(n.text).toContain("2／8");
+    expect(next(view({ sending: "loading" }), "open", null).part).toBeNull();
   });
 
   it("何本目かを数える", () => {
