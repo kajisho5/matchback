@@ -12,6 +12,7 @@
 4. プロジェクトファイルをダブルクリックしたのと同じように開き、アプリが立ち上がって合わせ始めるかを見る
 5. Windowsでは、アンインストールして、ファイルが残らないかを見る
 
+Macでは先に読み取り専用のdmgから起動し、更新ファイルを取りに行かずに案内するかも確かめる。
 Windowsでは、インストールとアンインストールの画面も1枚ずつ撮る。
 """
 import json
@@ -19,6 +20,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -153,6 +155,41 @@ class Shop(BaseHTTPRequestHandler):
         pass
 
 
+def check_disk_image():
+    """読み取り専用のディスクイメージで、確認だけ行いダウンロード前に止まるか。"""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        stage, image, mount = root / "stage", root / "test.dmg", root / "mount"
+        stage.mkdir()
+        mount.mkdir()
+        subprocess.run(["ditto", OLD, stage / "matchback.app"], check=True)
+        subprocess.run(["hdiutil", "create", "-srcfolder", stage, "-format", "UDRO", "-volname", "matchback", image], check=True)
+        subprocess.run(["hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, image], check=True)
+        try:
+            exe = mount / "matchback.app/Contents/MacOS/matchback"
+            assert os.statvfs(exe).f_flag & os.ST_RDONLY
+            log = data_dir() / "matchback.log"
+            matched.set()
+            app = subprocess.Popen([exe], env=os.environ | {"MATCHBACK_UPDATE_NOW": "1"})
+            try:
+                wait("読み取り専用の案内が出るまで", lambda: log.exists() and
+                     "update: read-only app volume, skipping download" in log.read_text(encoding="utf-8"), 60)
+                time.sleep(2)
+                picture(SHOTS / "2_読み取り専用.png")
+                keep_log(SHOTS / "2_log.txt")
+                assert app.poll() is None, "アプリが終了しました"
+                assert asked == ["/latest.json"], f"読み取り専用で更新ファイルを要求しました：{asked}"
+                assert not (data_dir() / "reopen.json").exists()
+                print("読み取り専用のdmgでは確認のみ", asked, flush=True)
+            finally:
+                app.terminate()
+                app.wait(timeout=15)
+                matched.clear()
+                asked.clear()
+        finally:
+            subprocess.run(["hdiutil", "detach", mount], check=True)
+
+
 shutil.rmtree(data_dir(), ignore_errors=True)
 if MAC:
     shutil.rmtree(HOME, ignore_errors=True)
@@ -168,6 +205,8 @@ close()
 
 # インストーラーが開いた分の問い合わせは数えず、試験する起動だけを受け付ける
 threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", PORT), Shop).serve_forever, daemon=True).start()
+if MAC:
+    check_disk_image()
 subprocess.Popen([str(EXE), str(MEDIA / w.SHOW), str(MEDIA / "カメラ素材")], env=os.environ | {"MATCHBACK_UPDATE_NOW": "1"})
 wait("古いアプリが合わせ終わるまで", lambda: NAMES <= answers().keys(), 600)
 first = running()

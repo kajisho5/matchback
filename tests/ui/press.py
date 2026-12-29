@@ -28,7 +28,7 @@ SCENES = {
     "そろった：右クリック": ["right 3"], "そろった：設定": ["key Control+,"], "そろった：アプリについて": ["menu 3", "last"], "送信中：閉じる": ["key Control+Shift+W"],
     "そろった：音声": ["audio both"], "そろった：カメラ音声": ["davinci"], "音声の確認": [], "PGM音声なし": ["audio"], "元素材音声なし": ["audio"], "音声なし": ["audio"],
     "ISO収録のみ": ["davinci"], "ISO音声": ["audio iso"], "WAVのみ": ["audio"], "ISO動画のみ": ["audio"],
-    "WAVのみ：DaVinci": ["davinci"], "ヘルプの窓": [],
+    "WAVのみ：DaVinci": ["davinci"], "読み取り専用": [], "ヘルプの窓": [],
 }
 # 英語の言葉は長い。はみ出さないかを、いちばん小さい窓でも見る
 SIZES = [(1440, 900), (1100, 680)]
@@ -178,6 +178,14 @@ def main():
             return page.evaluate(STATE) != before
 
         for lang in ("ja", "en"):
+            scene("読み取り専用", lang)
+            message = page.locator("dialog").inner_text()
+            for word in (("読み取り専用", "アプリケーション", "取り出し", "更新を確認") if lang == "ja"
+                         else ("read-only", "Applications", "Eject", "Check for Updates")):
+                assert word in message, message
+            assert "時間をおいて" not in message and "Try again later" not in message
+            page.locator("dialog button.go").click()
+            page.wait_for_function("() => window.__asked.some(x => x.startsWith('close_trouble '))")
             for size in SIZES:
                 page.set_viewport_size({"width": size[0], "height": size[1]})
                 for s in SCENES:

@@ -162,6 +162,8 @@ pub enum Trouble {
     Export(Text),
     Audio(Text),
     Update(String),
+    /// Macで起動したアプリのあるボリュームが読み取り専用
+    UpdateReadOnly,
     /// 新しいバージョンは無い。いまのバージョンの番号
     Newest(String),
 }

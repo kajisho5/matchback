@@ -65,6 +65,26 @@ pub fn check(h: AppHandle, app: Arc<Shared>, data: PathBuf, asked: bool) {
     });
 }
 
+/// DMGから起動すると、同じボリュームにアプリを退避できない。
+/// /Volumes 以下でも書き込める外付けディスクは使えるので、マウントの設定を調べる。
+#[cfg(target_os = "macos")]
+fn read_only_volume() -> std::io::Result<bool> {
+    use nix::sys::statvfs::{FsFlags, statvfs};
+    let exe = std::env::current_exe()?;
+    Ok(statvfs(exe.as_path())?.flags().contains(FsFlags::ST_RDONLY))
+}
+
+fn install_problem(e: tauri_plugin_updater::Error) -> Trouble {
+    // 事前に調べられなかった場合や、ダウンロード中に読み取り専用になった場合も同じ案内にする。
+    #[cfg(target_os = "macos")]
+    if let tauri_plugin_updater::Error::Io(ref err) = e {
+        if err.kind() == std::io::ErrorKind::ReadOnlyFilesystem {
+            return Trouble::UpdateReadOnly;
+        }
+    }
+    Trouble::Update(e.to_string())
+}
+
 /// ダウンロードして署名を確かめ、入れ替えて開き直す。入れてあった素材は、開き直したあとに戻す
 pub fn install(h: AppHandle, app: Arc<Shared>, data: PathBuf) {
     // 再確認で通信が途切れたり、表示と違うバージョンに替わったりしないようにする
@@ -79,6 +99,15 @@ pub fn install(h: AppHandle, app: Arc<Shared>, data: PathBuf) {
     tauri::async_runtime::spawn(async move {
         let (mut got, tell) = (0usize, app.clone());
         let done = async {
+            #[cfg(target_os = "macos")]
+            match read_only_volume() {
+                Ok(true) => {
+                    crate::log::write("update: read-only app volume, skipping download");
+                    return Err(std::io::Error::from(std::io::ErrorKind::ReadOnlyFilesystem).into());
+                }
+                Ok(false) => {}
+                Err(e) => crate::log::write(&format!("update volume check: {e}")),
+            }
             let b = u
                 .download(
                     move |n, all| {
@@ -123,7 +152,7 @@ pub fn install(h: AppHandle, app: Arc<Shared>, data: PathBuf) {
                 crate::log::write(&format!("update {}: {e}", u.version));
                 d.update.installing = false;
                 d.update.part = None;
-                d.trouble = Some(Trouble::Update(e.to_string()));
+                d.trouble = Some(install_problem(e));
             }),
         }
     });
