@@ -424,6 +424,49 @@ mod tests {
     }
 
     #[test]
+    fn カメラ別wavは内部追加の指定でも映像の切り替えと編集用の音声だけを残す() {
+        let mut show = recording(vec![2]);
+        show.shots.clear();
+        for n in 1..=4 {
+            let mut video = show.program[0].clone();
+            video.media.frames = 600;
+            video.media.seconds = 20.0;
+            video.media.tc = Some("01:00:00:00".into());
+            video.media.path = format!("cam{n}.mp4").into();
+            let mut wav = video.clone();
+            wav.media.path.set_extension("wav");
+            wav.media.tc = None;
+            wav.media.audio = vec![if n % 2 == 0 { 1 } else { 2 }];
+            wav.media.wave = Some(crate::media::WaveFormat { hz: 48000, bits: 24, samples: 960000 });
+            show.cameras.insert(n, crate::show::Camera {
+                name: format!("Cam{n}"), iso: vec![video], wav_parts: vec![wav], ..Default::default()
+            });
+            let end = i64::from(n) * 150;
+            show.shots.push(Shot { start: end - 150, end, source: Source::Camera(n), mix: 0 });
+        }
+        show.program.clear();
+        let plan = plan::build(&show, &[]);
+        let write = |audio, layout| fcpxml::write_layout(&show, &plan, "test", "multi", audio, layout);
+        let xml = write(Audio::Wav, Layout::Embedded);
+        assert!(xml == write(Audio::Wav, Layout::Separate));
+        let (angles, spine) = xml.split_once("<spine>").unwrap();
+        assert_eq!(angles.matches("<mc-angle ").count(), 4);
+        assert!(!angles.contains("<audio "));
+        assert_eq!(spine.matches("<mc-clip ").count(), 4);
+        assert_eq!(spine.matches("<audio ").count(), 4);
+        assert!(!spine.contains("enabled=\"0\""));
+        for n in 1..=4 {
+            assert!(spine.contains(&format!("angleID=\"angle{n}\"")));
+            assert!(spine.contains(&format!("cam{n}.wav")));
+        }
+        let tracks = write(Audio::Wav, Layout::Tracks);
+        assert!(!tracks.contains("<multicam "));
+        assert_eq!(tracks.matches("<audio ").count(), 4);
+        let iso = write(Audio::Iso, Layout::Embedded);
+        assert_eq!(iso.split_once("<spine>").unwrap().0.matches("<audio ").count(), 4);
+    }
+
+    #[test]
     fn 元素材に替わっても分割した収録の音声は元の位置を保つ() {
         use crate::matching::{Found, How, Status};
         let mut show = recording(vec![2]);
@@ -460,10 +503,9 @@ mod tests {
         assert!(tracks[0].muted && !tracks[1].muted);
         let xml = fcpxml::write_with_audio(&show, &plan, "test", "multi", Audio::Wav);
         let (angles, spine) = xml.split_once("<spine>").unwrap();
-        assert_eq!(angles.matches("<audio ").count(), 4);
+        assert!(!angles.contains("<audio "));
         assert_eq!(spine.matches("<audio ").count(), 4);
-        assert!(angles.contains("offset=\"7201s\" start=\"1s\" duration=\"7s\""));
-        assert!(angles.contains("offset=\"21647/3s\" start=\"0s\" duration=\"16/3s\""));
+        assert!(spine.contains("offset=\"3600s\" start=\"1s\" duration=\"7s\""));
         assert!(spine.contains("offset=\"10844/3s\" start=\"0s\" duration=\"16/3s\""));
         assert!(!xml.contains("cam1-1.wav") && !xml.contains("enabled=\"0\""));
     }

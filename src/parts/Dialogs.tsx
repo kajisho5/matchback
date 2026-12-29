@@ -139,7 +139,9 @@ export function AudioDialog({ show, output, initial, initialLayout, deliver, clo
   if (show.iso_cameras) options.push("iso");
   const mode = options.includes(choice) ? choice : options[0] ?? "pgm";
   const silent = options.length === 0;
-  const [layout, setLayout] = useState<Layout>(output === "premiere" || (silent && initialLayout === "embedded") ? "separate" : initialLayout);
+  const [requestedLayout, setLayout] = useState<Layout>(initialLayout);
+  const canEmbed = !silent && mode !== "wav";
+  const layout = output === "premiere" || (!canEmbed && requestedLayout === "embedded") ? "separate" : requestedLayout;
   const info = { pgm: w.pgm, originals: w.originals(cameras), both: w.both(cameras), wav: w.wav(show.wav_cameras), iso: w.iso(show.iso_cameras) };
   const say: Say = {
     title: w.title,
@@ -162,14 +164,15 @@ export function AudioDialog({ show, output, initial, initialLayout, deliver, clo
             <div className="relative mt-2">
               <select id="timeline-layout" className="menu" value={layout} onChange={(e) => setLayout(e.target.value as Layout)}>
                 <option value="separate">{w.separate}</option>
-                {!silent && <option value="embedded">{w.embedded}</option>}
+                {canEmbed && <option value="embedded">{w.embedded}</option>}
                 <option value="tracks">{w.tracks}</option>
               </select>
               <span className="pointer-events-none absolute top-1.5 right-2"><Icon n="down" s={12} /></span>
             </div>
             <p className="mt-3 text-sub" aria-live="polite">
-              {layout === "tracks" ? w.tracksHint : layout === "separate" ? (silent ? w.videoOnly : w.separateHint)
-                : mode === "pgm" ? w.pgmAngle : mode === "iso" || mode === "wav" ? w.inputAngles : w.cameraAngles}
+              {layout === "tracks" ? w.tracksHint : mode === "wav" ? w.wavSeparateHint
+                : layout === "separate" ? (silent ? w.videoOnly : w.separateHint)
+                : mode === "pgm" ? w.pgmAngle : mode === "iso" ? w.inputAngles : w.cameraAngles}
             </p>
           </div>
         )}

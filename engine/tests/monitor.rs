@@ -128,14 +128,19 @@ fn 本線も元素材もなくても同名のカメラ別音声を書き出せ�
     assert!(show.program.is_empty());
     assert_eq!(plan.wav_audio[&1][0].end, 30);
     assert_eq!(plan.iso_audio[&1][0].end, 60);
-    assert_eq!(plan.media[&wav].start(), 108000);
+    // Windowsでは .WAV を .wav でも開ける。実際に採用したパスでメディアを引く。
+    let picked = &plan.wav_audio[&1][0].path;
+    assert_eq!(picked.canonicalize().unwrap(), wav.canonicalize().unwrap());
+    assert_eq!(plan.media[picked].start(), 108000);
     let names = engine::words::names("test", false);
     for mode in [Audio::Wav, Audio::Iso] {
         assert!(mode.check(&plan).is_ok());
         let xml = fcpxml::write_with_audio(&show, &plan, "test", "multi", mode);
         assert!(!xml.contains("unused.wav") && !xml.contains("PGM"));
         assert_eq!(xml.matches("<mc-angle ").count(), 1);
-        assert_eq!(xml.matches("<audio ").count(), 2);
+        let (angles, spine) = xml.split_once("<spine>").unwrap();
+        assert_eq!(angles.contains("<audio "), mode == Audio::Iso);
+        assert_eq!(spine.matches("<audio ").count(), 1);
         assert_eq!(xml.contains("hasVideo=\"0\" audioRate=\"48000\""), mode == Audio::Wav);
         for layout in [export::Layout::Separate, export::Layout::Tracks] {
             let doc = fcpxml::write_layout(&show, &plan, "test", "multi", mode, layout);
