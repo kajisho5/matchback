@@ -153,7 +153,6 @@ class Shop(BaseHTTPRequestHandler):
         pass
 
 
-threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", PORT), Shop).serve_forever, daemon=True).start()
 shutil.rmtree(data_dir(), ignore_errors=True)
 if MAC:
     shutil.rmtree(HOME, ignore_errors=True)
@@ -167,6 +166,8 @@ assert before and before != VERSION, "古いアプリが入っていないか、
 # 最後の画面の「実行する」で開いた分は、いったん閉じる
 close()
 
+# インストーラーが開いた分の問い合わせは数えず、試験する起動だけを受け付ける
+threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", PORT), Shop).serve_forever, daemon=True).start()
 subprocess.Popen([str(EXE), str(MEDIA / w.SHOW), str(MEDIA / "カメラ素材")], env=os.environ | {"MATCHBACK_UPDATE_NOW": "1"})
 wait("古いアプリが合わせ終わるまで", lambda: NAMES <= answers().keys(), 600)
 first = running()
