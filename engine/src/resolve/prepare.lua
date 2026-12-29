@@ -10,10 +10,11 @@ if A.new then
     if saved == nil then out("busy", "window") return end
     if not saved then out("cannot_save", pj:GetName()) return end
   end
-  -- 同じ名前があると作れないので、番号を付けて試す。どれも作れないのは、別の画面が開いているとき
+  -- 起動中のプロジェクト一覧の取得は危険。同じ収録を再送しても既存名を試さずに済むよう日時を付ける。
+  local base = A.project .. os.date(" %Y%m%d-%H%M%S")
   pj = nil
-  for i = 1, 60 do
-    pj = pm:CreateProject(i == 1 and A.project or A.project .. " " .. i)
+  for i = 1, 3 do
+    pj = pm:CreateProject(i == 1 and base or base .. " " .. i)
     if pj then break end
   end
   if not pj then out("busy", "window") return end

@@ -137,15 +137,22 @@ fn 本線も元素材もなくても同名のカメラ別音声を書き出せ�
         assert_eq!(xml.matches("<mc-angle ").count(), 1);
         assert_eq!(xml.matches("<audio ").count(), 2);
         assert_eq!(xml.contains("hasVideo=\"0\" audioRate=\"48000\""), mode == Audio::Wav);
+        for layout in [export::Layout::Separate, export::Layout::Tracks] {
+            let doc = fcpxml::write_layout(&show, &plan, "test", "multi", mode, layout);
+            assert_eq!(doc.contains("<multicam "), layout == export::Layout::Separate);
+            assert_eq!(doc.matches("<audio ").count(), 1);
+            assert_eq!(doc.matches("<video ").count(), 1);
+            assert!(doc.split_once("<spine>").unwrap().1.contains("<audio "));
+        }
         let prem = xmeml::write_with_audio(&show, &plan, &names, mode);
         assert_eq!(prem.contains("<depth>24</depth>"), mode == Audio::Wav);
     }
     fs::remove_file(&wav).unwrap();
     let path = root.join("target.fcpxml");
     fs::write(&path, "old").unwrap();
-    assert!(export::save(&show, &plan, &names, false, Audio::Wav, &path, |_| {}).is_err());
+    assert!(export::save(&show, &plan, &names, export::Target::Davinci(export::Layout::Separate), Audio::Wav, &path, |_| {}).is_err());
     assert_eq!(fs::read_to_string(&path).unwrap(), "old");
-    export::save(&show, &plan, &names, false, Audio::Iso, &path, |_| {}).unwrap();
+    export::save(&show, &plan, &names, export::Target::Davinci(export::Layout::Separate), Audio::Iso, &path, |_| {}).unwrap();
     fs::write(&wav, "broken").unwrap();
     let show = engine::atem::load(root).unwrap();
     let plan = engine::plan::build(&show, &[]);

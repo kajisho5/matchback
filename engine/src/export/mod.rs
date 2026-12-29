@@ -7,6 +7,27 @@ use crate::{plan::{Kind, Piece, Plan}, show::Show, words::Names};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+/// DaVinci向け。音声の選択と、映像の並べ方を別々に決める。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Layout {
+    #[default]
+    Separate,
+    Embedded,
+    Tracks,
+}
+
+impl Layout {
+    pub fn timeline(self, names: &Names) -> &str {
+        if self == Self::Tracks { &names.tracks } else { &names.timeline }
+    }
+}
+
+pub enum Target {
+    Premiere,
+    Davinci(Layout),
+}
+
 /// 編集ソフトへ渡す音声。モニター再生や同期に使う音声は変えない。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -122,9 +143,12 @@ impl Audio {
 }
 
 /// 画面からの書き出し。XMLが出来上がるまで保存先は開かない。
-pub fn save(show: &Show, plan: &Plan, names: &Names, premiere: bool, audio: Audio, path: &Path, mut progress: impl FnMut(u8)) -> std::io::Result<()> {
+pub fn save(show: &Show, plan: &Plan, names: &Names, target: Target, audio: Audio, path: &Path, mut progress: impl FnMut(u8)) -> std::io::Result<()> {
     audio.check_files(plan)?;
-    let xml = if premiere { xmeml::document(show, plan, names, audio) } else { fcpxml::document(show, plan, &names.timeline, &names.multicam, audio) };
+    let xml = match target {
+        Target::Premiere => xmeml::document(show, plan, names, audio),
+        Target::Davinci(layout) => fcpxml::document(show, plan, layout.timeline(names), &names.multicam, audio, layout),
+    };
     // 同じディスクで最後に置き換える。書き込みや置き換えの失敗時は元のXMLを残す。
     let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let mut file = tempfile::NamedTempFile::new_in(dir)?;
@@ -218,13 +242,13 @@ mod tests {
         let show = recording(vec![2]);
         let plan = plan::build(&show, &[]);
         let dir = tempfile::tempdir().unwrap();
-        for premiere in [true, false] {
-            let path = dir.path().join(if premiere { "show.xml" } else { "show.fcpxml" });
+        for target in [Target::Premiere, Target::Davinci(Layout::Separate)] {
+            let path = dir.path().join(if matches!(target, Target::Premiere) { "show.xml" } else { "show.fcpxml" });
             std::fs::create_dir(&path).unwrap();
             let old = path.join("old");
             std::fs::write(&old, b"old").unwrap();
             let mut progress = Vec::new();
-            assert!(save(&show, &plan, &names("test", false), premiere, Audio::Pgm, &path, |n| progress.push(n)).is_err());
+            assert!(save(&show, &plan, &names("test", false), target, Audio::Pgm, &path, |n| progress.push(n)).is_err());
             assert_eq!(std::fs::read(old).unwrap(), b"old");
             assert_eq!(progress.last(), Some(&99));
         }
@@ -236,7 +260,7 @@ mod tests {
         let show = recording(vec![]);
         let plan = plan::build(&show, &[]);
         let names = names("test", false);
-        for doc in [fcpxml::document(&show, &plan, "test", "multi", Audio::Pgm), xmeml::document(&show, &plan, &names, Audio::Pgm)] {
+        for doc in [fcpxml::document(&show, &plan, "test", "multi", Audio::Pgm, Layout::Separate), xmeml::document(&show, &plan, &names, Audio::Pgm)] {
             let mut data = vec![];
             let mut values = vec![];
             doc.save(|| Ok(&mut data), |p| values.push(p)).unwrap();
@@ -295,6 +319,29 @@ mod tests {
         assert_eq!(xml.split_once("<spine>").unwrap().1.matches("<audio ").count(), 3);
         assert!(!xml.contains("Program Audio") && !xml.contains("enabled=\"0\""));
         assert_eq!(fcpxml::write(&show, &plan, "test", "multi").split_once("<spine>").unwrap().1.matches("<audio ").count(), 2);
+    }
+
+    #[test]
+    fn 映像だけのマルチカムも通常トラックも編集用音声を残す() {
+        let (show, plan) = cameras();
+        for mode in [Audio::Both, Audio::Originals, Audio::Pgm] {
+            let render = |layout| fcpxml::write_layout(&show, &plan, "test", "multi", mode, layout);
+            let before = render(Layout::Embedded);
+            let video = render(Layout::Separate);
+            let tracks = render(Layout::Tracks);
+            let (resources, edit) = video.split_once("<spine>").unwrap();
+            assert!(!resources.contains("<audio "));
+            assert_eq!(edit, before.split_once("<spine>").unwrap().1);
+            assert!(edit.contains("<mc-clip "));
+            assert!(!tracks.contains("<mc") && !tracks.contains("<multicam") && !tracks.contains("<transition"));
+            assert_eq!(tracks.matches("<video ").count(), video.matches("<video ").count());
+            assert_eq!(tracks.matches("<audio ").count(), edit.matches("<audio ").count());
+            assert_eq!(tracks.matches("enabled=\"0\"").count(), edit.matches("enabled=\"0\"").count());
+            if mode != Audio::Pgm {
+                assert!(tracks.contains("Cam 2 · original-2.mov\" lane=\"-"));
+                assert!(tracks.contains("offset=\"7s\" start=\"0s\" duration=\"10s\""));
+            }
+        }
     }
 
     #[test]

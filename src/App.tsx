@@ -2,7 +2,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save as saveAs } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { type ExportAudio, type File, type Lanes, type Pair, type Recent, type Sel, type Show, type To, type View, api, useLang, useLanes, useView, useWave } from "./api";
+import { type ExportAudio, type Layout, type File, type Lanes, type Pair, type Recent, type Sel, type Show, type To, type View, api, useLang, useLanes, useView, useWave } from "./api";
 import { startAudio } from "./playback";
 import { fpsOf } from "./clock";
 import type { Commands } from "./menu";
@@ -195,6 +195,7 @@ function Bench({ view, show, lanes, over, recents, commands, title, told, save, 
   const [front, setFront] = useState("monitor");
   const [to, setTo] = useState<To>("open");
   const [output, setOutput] = useState<"send" | "premiere" | "fcpxml" | null>(null);
+  const [lastLayout, setLastLayout] = useState<Layout>("separate");
   const [lastAudio, setLastAudio] = useState<{ davinci: ExportAudio; premiere: ExportAudio }>({ davinci: "both", premiere: "pgm" });
   const [anyway, setAnyway] = useState(false);
   const [writing, setWriting] = useState<number | null>(null);
@@ -276,13 +277,13 @@ function Bench({ view, show, lanes, over, recents, commands, title, told, save, 
   const chosen = sel.kind === "file" ? sel.id : null;
   const line = next(view, to, chosen);
 
-  const write = async (kind: "premiere" | "fcpxml", mode: ExportAudio) => {
+  const write = async (kind: "premiere" | "fcpxml", mode: ExportAudio, layout: Layout) => {
     const path = await saveAs({ title: t.pick.export, defaultPath: (kind === "premiere" ? t.pick.premiereName : t.pick.fcpxmlName)(show.name), filters: [kind === "premiere" ? { name: "XML", extensions: ["xml"] } : { name: "FCPXML", extensions: ["fcpxml"] }] });
     if (!path) return;
     // 書けなかったときは、Rust側が理由を知らせの窓に出す
     setWriting(0);
     try {
-      await api.write(kind, path, mode, (part) => setWriting((old) => old === null ? null : part));
+      await api.write(kind, path, mode, layout, (part) => setWriting((old) => old === null ? null : part));
       setWrote({ kind, path });
     } catch {
       // 書き出しの失敗は TroubleDialog に出す
@@ -290,16 +291,17 @@ function Bench({ view, show, lanes, over, recents, commands, title, told, save, 
       setWriting(null);
     }
   };
-  const deliver = (mode: ExportAudio) => {
+  const deliver = (mode: ExportAudio, layout: Layout) => {
     if (!output) return;
     setOutput(null);
     if (Number(show.sound) + Number(!!show.audio_cameras) + Number(!!show.wav_cameras) + Number(!!show.iso_cameras) > 1) {
       setLastAudio((last) => ({ ...last, [output === "premiere" ? "premiere" : "davinci"]: mode }));
     }
-    if (output !== "send") return void write(output, mode);
+    if (output !== "premiere") setLastLayout(layout);
+    if (output !== "send") return void write(output, mode, layout);
     const d = view.davinci;
     const add = to === "open" && d?.state === "open" && d.project !== null;
-    api.send(add ? "open" : "new", add && d.project ? d.project : null, mode);
+    api.send(add ? "open" : "new", add && d.project ? d.project : null, mode, layout);
   };
   const act = (a: Do, file?: number) => {
     switch (a) {
@@ -408,7 +410,7 @@ function Bench({ view, show, lanes, over, recents, commands, title, told, save, 
       <StatusBar view={view} lanes={lanes} k={k} sel={sel} choose={choose} openFile={openFile} go={jump} told={told} />
       {view.trouble && <TroubleDialog trouble={view.trouble} act={act} open={openName} />}
       {anyway && <AnywayDialog names={view.files.filter((f) => f.used && f.state === "undecided").map((f) => f.name)} close={() => setAnyway(false)} send={() => setOutput("send")} open={openName} />}
-      {output && <AudioDialog show={show} output={output} initial={output === "premiere" ? lastAudio.premiere : lastAudio.davinci} deliver={deliver} close={() => setOutput(null)} />}
+      {output && <AudioDialog show={show} initialLayout={lastLayout} output={output} initial={output === "premiere" ? lastAudio.premiere : lastAudio.davinci} deliver={deliver} close={() => setOutput(null)} />}
       {writing !== null && <Dialog close={() => {}} say={{ title: t.dialog.writing, body: <span className="flex items-center gap-2" data-says><Meter part={writing} /></span>, buttons: [] }} />}
       {wrote && <WroteDialog {...wrote} close={() => setWrote(null)} />}
     </Shell>

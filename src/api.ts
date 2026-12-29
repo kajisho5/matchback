@@ -11,6 +11,7 @@ export type Fill = "original" | "live" | "undecided";
 export type Bar = { a: number; b: number; fill: Fill; file: number | null };
 export type Lanes = { rev: number; cameras: Record<string, Bar[]>; air: Bar[] };
 
+export type Layout = "separate" | "embedded" | "tracks";
 export type ExportAudio = "pgm" | "originals" | "both" | "wav" | "iso";
 
 export type Show = Rate & {
@@ -192,11 +193,11 @@ export const api = {
   startAt: (id: number, at: number) => say("start_at", { id, at }),
   decide: (id: number) => say("decide", { id }),
   look: () => say("look"),
-  send: (to: To, expect: string | null, audio: ExportAudio) => say("send", { to, expect, audio, en: lang === "en" }),
+  send: (to: To, expect: string | null, audio: ExportAudio, layout: Layout) => say("send", { to, expect, audio, layout, en: lang === "en" }),
   stopSending: () => say("stop_sending"),
-  write: (kind: "premiere" | "fcpxml", path: string, audio: ExportAudio, progress: (part: number) => void) => {
+  write: (kind: "premiere" | "fcpxml", path: string, audio: ExportAudio, layout: Layout, progress: (part: number) => void) => {
     const channel = new Channel<number>(progress);
-    return invoke<void>("write", { kind, path, audio, en: lang === "en", channel });
+    return invoke<void>("write", { kind, path, audio, layout, en: lang === "en", channel });
   },
   /** 保存できたら true。path が無ければ、開いているファイルに上書きする */
   save: (path?: string) => invoke<boolean>("save", { path }),

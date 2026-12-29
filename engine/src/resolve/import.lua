@@ -1,5 +1,6 @@
 -- 用意した場所に、タイムラインを読み込ませる。
-if not pj then out("no_project") return end
+if not pj then out("changed", "") return end
+if pj:GetName() ~= A.expect then out("changed", pj:GetName()) return end
 local pool = pj:GetMediaPool()
 local home = bin(A.place)
 if not home then out("lost") return end
@@ -11,12 +12,14 @@ pool:SetCurrentFolder(home)
 local tl = pool:ImportTimelineFromFile(A.file, { timelineName = A.name, importSourceClips = true, sourceClipsPath = A.root, setProjectSettings = A.new })
 if not tl then
   if before then pool:SetCurrentFolder(before) end
-  pool:DeleteFolders({ home })
+  -- 読み込みが失敗しても、中身が残っているビンは消さない。
+  if #(home:GetClipList() or {}) == 0 and #(home:GetSubFolderList() or {}) == 0 then pool:DeleteFolders({ home }) end
   out("failed") return
 end
-for _, c in ipairs(home:GetClipList() or {}) do
-  local p = c:GetClipProperty("Type")
-  if c:GetClipProperty("File Path") == "" and c:GetName() ~= A.name then pcall(function() c:SetName(A.multicam) end) end
+if not A.tracks then
+  for _, c in ipairs(home:GetClipList() or {}) do
+    if c:GetClipProperty("File Path") == "" and c:GetName() ~= A.name then pcall(function() c:SetName(A.multicam) end) end
+  end
 end
 pj:SetCurrentTimeline(tl)
 r:OpenPage("edit")

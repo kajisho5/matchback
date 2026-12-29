@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import icon from "../../brand/app-icon.svg";
-import type { ExportAudio, Show, SendProblem, Trouble, View } from "../api";
+import type { ExportAudio, Layout, Show, SendProblem, Trouble, View } from "../api";
 import { api, usePrefs } from "../api";
 import { Icon } from "../icons";
 import type { Do } from "../next";
@@ -41,7 +41,7 @@ function sending(p: SendProblem, act: (a: Do) => void, close: () => void, open: 
     case "missing":
       return { title: w.missing, body: <p>{[w.missingBody, w.importHint].join(t.gap)}</p>, buttons: [shut, { ...file, go: true }] };
     case "quit":
-      return { title: w.quit, body: <p>{w.quitBody}</p>, buttons: [shut, again] };
+      return { title: w.quit, body: <p>{w.quitBody}</p>, buttons: [shut, file, again] };
     case "stuck":
       return { title: w.stuck, body: <p>{w.stuckBody}</p>, buttons: [shut, file, again] };
     case "changed":
@@ -120,11 +120,12 @@ export function TroubleDialog({ trouble, act, open = () => {} }: { trouble: Trou
 }
 
 /** 送信とファイル書き出しで同じ音声を選ぶ。選択はこの収録を閉じるまで覚える。 */
-export function AudioDialog({ show, output, initial, deliver, close }: {
+export function AudioDialog({ show, output, initial, initialLayout, deliver, close }: {
   show: Show;
   output: "send" | "premiere" | "fcpxml";
   initial: ExportAudio;
-  deliver: (mode: ExportAudio) => void;
+  initialLayout: Layout;
+  deliver: (mode: ExportAudio, layout: Layout) => void;
   close: () => void;
 }) {
   const w = t.exportAudio;
@@ -138,6 +139,7 @@ export function AudioDialog({ show, output, initial, deliver, close }: {
   if (show.iso_cameras) options.push("iso");
   const mode = options.includes(choice) ? choice : options[0] ?? "pgm";
   const silent = options.length === 0;
+  const [layout, setLayout] = useState<Layout>(output === "premiere" || (silent && initialLayout === "embedded") ? "separate" : initialLayout);
   const info = { pgm: w.pgm, originals: w.originals(cameras), both: w.both(cameras), wav: w.wav(show.wav_cameras), iso: w.iso(show.iso_cameras) };
   const say: Say = {
     title: w.title,
@@ -154,10 +156,26 @@ export function AudioDialog({ show, output, initial, deliver, close }: {
           <p className={silent ? "text-warn" : ""}>{silent ? w.silent : w.labels[mode]}</p>
         )}
         {!silent && <p className="mt-3 text-sub" aria-live="polite">{info[mode]}</p>}
-        {!silent && output !== "premiere" && <p className="mt-3" aria-live="polite">{mode === "pgm" ? w.pgmAngle : mode === "iso" || mode === "wav" ? w.inputAngles : w.cameraAngles}</p>}
+        {output !== "premiere" && (
+          <div className="mt-5">
+            <label className="block" htmlFor="timeline-layout">{w.layout}</label>
+            <div className="relative mt-2">
+              <select id="timeline-layout" className="menu" value={layout} onChange={(e) => setLayout(e.target.value as Layout)}>
+                <option value="separate">{w.separate}</option>
+                {!silent && <option value="embedded">{w.embedded}</option>}
+                <option value="tracks">{w.tracks}</option>
+              </select>
+              <span className="pointer-events-none absolute top-1.5 right-2"><Icon n="down" s={12} /></span>
+            </div>
+            <p className="mt-3 text-sub" aria-live="polite">
+              {layout === "tracks" ? w.tracksHint : layout === "separate" ? (silent ? w.videoOnly : w.separateHint)
+                : mode === "pgm" ? w.pgmAngle : mode === "iso" || mode === "wav" ? w.inputAngles : w.cameraAngles}
+            </p>
+          </div>
+        )}
       </div>
     ),
-    buttons: [{ label: t.cancel, run: close }, { label: output === "send" ? t.next.send : t.next[output], go: true, run: () => deliver(mode) }],
+    buttons: [{ label: t.cancel, run: close }, { label: output === "send" ? t.next.send : t.next[output], go: true, run: () => deliver(mode, layout) }],
   };
   return <Dialog say={say} close={close} width={500} />;
 }

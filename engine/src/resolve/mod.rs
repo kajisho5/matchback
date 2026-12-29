@@ -6,7 +6,7 @@ mod system;
 
 use crate::show::Show;
 use crate::text;
-use crate::export::{Audio, fcpxml};
+use crate::export::{Audio, Layout, fcpxml};
 use crate::media::Media;
 use crate::plan::Plan;
 use crate::timecode::Rate;
@@ -172,6 +172,10 @@ impl Talk {
             std::thread::sleep(Duration::from_millis(20));
         }
         let mut out = read.join().unwrap_or_default();
+        // 短い応答や途中終了では、最後の通知より先に読み取りが終わることがある。
+        if let Some(n) = rx.try_iter().last() {
+            progress(n);
+        }
         let said = run.said();
         if !said.is_empty() {
             out.push(vec!["error".into(), said]);
@@ -216,7 +220,8 @@ fn get<'a>(a: &'a Answer, k: &str) -> Option<Line<'a>> {
 
 /// いまのDaVinciのようすを見る。`desk` は命令を書く作業用のフォルダ。
 pub fn look(desk: &Path) -> Now {
-    let Some(talk) = Talk::new(desk) else { return Now::Missing };
+    // 自動確認の命令で、同時に始まった送信の命令や中止の合図を上書きしない。
+    let Some(talk) = Talk::new(&desk.join("look")) else { return Now::Missing };
     if system::running().is_none() {
         return Now::Closed;
     }
@@ -241,6 +246,7 @@ pub struct Order<'a> {
     pub show: &'a Show,
     pub plan: &'a Plan,
     pub audio: Audio,
+    pub layout: Layout,
     pub to: To,
     /// 画面に出していた送り先の名前。変わっていたら止める
     pub expect: Option<String>,
@@ -330,15 +336,19 @@ pub fn send(o: &Order, tell: &dyn Fn(Step), stop: &Stop) -> Result<Sent, Problem
         "new = {}, project = {}, name = {}, expect = {}, files = {{ {} }}",
         to == To::New,
         lua(&o.show.name),
-        lua(&names.timeline),
+        lua(o.layout.timeline(&names)),
         lua(if to == To::Open { o.expect.as_deref().unwrap_or("") } else { "" }),
         files.join(", ")
     );
     // 手がふさがっている間は「待っている」と出し続け、動き出したら切り替える
     tell(Step::Asking);
+    let checked = std::cell::Cell::new(None);
     let ready = loop {
         let a = talk.ask(&with, include_str!("prepare.lua"), Duration::from_secs(600), stop, true, &|done| {
-            if !files.is_empty() && done <= files.len() { tell(Step::Checking { done, total: files.len() }) }
+            if !files.is_empty() && done <= files.len() {
+                checked.set(Some(done));
+                tell(Step::Checking { done, total: files.len() })
+            }
         })?;
         if get(&a, "stopped").is_some() {
             return Err(Problem::Cancelled);
@@ -365,7 +375,19 @@ pub fn send(o: &Order, tell: &dyn Fn(Step), stop: &Stop) -> Result<Sent, Problem
                 wait(1500)?;
             }
             None if system::running().is_none() => return Err(Problem::Quit),
-            None => return Err(Problem::Failed { project: String::new(), detail: get(&a, "error").map_or_else(|| text!("応答がありませんでした。", "There was no response."), |e| Text::same(e.at(0))) }),
+            None => {
+                let detail = if let Some(error) = get(&a, "error") {
+                    Text::same(error.at(0))
+                } else if let Some(done) = checked.get() {
+                    let total = files.len();
+                    text!("素材確認の途中で応答が途切れました（{done}/{total}本）。DaVinciの画面にメッセージが出ていないか確認してください。",
+                        "DaVinci stopped responding during media checks ({done}/{total} files). Check DaVinci for a message.")
+                } else {
+                    text!("送り先の準備中に応答がありませんでした。既存のプロジェクトは削除せず、別名の空のプロジェクトを開いて追加してください。",
+                        "No response while preparing the destination. Keep existing projects and add to a new, empty project with a different name.")
+                };
+                return Err(Problem::Failed { project: get(&a, "project").map(|p| p.at(1).to_string()).unwrap_or_default(), detail });
+            }
         }
     };
     let project = get(&ready, "project").map(|p| p.at(1).to_string()).unwrap_or_default();
@@ -377,6 +399,13 @@ pub fn send(o: &Order, tell: &dyn Fn(Step), stop: &Stop) -> Result<Sent, Problem
     };
 
     // 3. DaVinciの読みに合わせて、タイムラインを書く
+    // 返事が欠けた素材を元のタイムコードのまま読み込ませない。
+    if id.is_empty() || name.is_empty() || !complete(&ready, used.len()) {
+        return give_up(Problem::Failed { project: project.clone(), detail: text!(
+            "素材の確認結果がそろわなかったため、読み込みを止めました。",
+            "Import stopped because the media check returned incomplete results."
+        ) });
+    }
     let mut plan = o.plan.clone();
     let mut refused = vec![];
     for l in ready.iter().filter(|l| l[0] == "clip") {
@@ -397,22 +426,27 @@ pub fn send(o: &Order, tell: &dyn Fn(Step), stop: &Stop) -> Result<Sent, Problem
     }
     let file = talk.desk.join("timeline.fcpxml");
     let bad = |detail: Text| Problem::Failed { project: project.clone(), detail };
-    if let Err(e) = std::fs::write(&file, fcpxml::write_with_audio(o.show, &plan, &name, &names.multicam, o.audio)) {
+    if let Err(e) = std::fs::write(&file, fcpxml::write_layout(o.show, &plan, &name, &names.multicam, o.audio, o.layout)) {
         return give_up(bad(Text::same(e.to_string())));
     }
 
     // 4. 読み込ませる。途中で切ると中身が欠けるので、ここだけは最後まで待つ
     tell(Step::Loading);
     let with = format!(
-        "new = {}, place = {}, name = {}, multicam = {}, file = {}, root = {}",
+        "new = {}, place = {}, name = {}, multicam = {}, file = {}, root = {}, tracks = {}, expect = {}",
         to == To::New,
         lua(&id),
         lua(&name),
         lua(&names.multicam),
         lua(&place(&file)),
-        lua(&place(&o.show.root))
+        lua(&place(&o.show.root)),
+        o.layout == Layout::Tracks,
+        lua(&project)
     );
     let a = talk.ask(&with, include_str!("import.lua"), Duration::from_secs(1800), &Stop::default(), true, &|_| {})?;
+    if let Some(p) = get(&a, "changed") {
+        return Err(Problem::Changed { now: p.at(0).to_string() });
+    }
     if get(&a, "done").is_none() {
         if system::running().is_none() {
             return Err(Problem::Quit);
@@ -420,9 +454,19 @@ pub fn send(o: &Order, tell: &dyn Fn(Step), stop: &Stop) -> Result<Sent, Problem
         let why = get(&a, "error").map(|e| Text::same(e.at(0)));
         return Err(bad(why.unwrap_or_else(|| text!("DaVinciが、タイムラインの読み込みを受け付けませんでした。", "DaVinci didn't accept the timeline."))));
     }
+    if to == To::New && get(&a, "saved").is_none_or(|s| s.at(0) != "true") {
+        return Err(bad(text!("タイムラインを追加しましたが、新規プロジェクトの保存を確認できません。再送する前にDaVinciで保存を確認してください。",
+            "Timeline added, but saving the new project was not confirmed. Check the project in DaVinci before sending again.")));
+    }
     system::to_front();
     let audio_warning = check_audio(&a, o.audio.track_count(&plan));
     Ok(Sent { project, timeline: name, audio_warning })
+}
+
+/// 素材番号は1から始まり、同じ順番で1件ずつ返る。仮に入れた素材が残っていても止める。
+fn complete(a: &Answer, total: usize) -> bool {
+    get(a, "ready").is_some_and(|s| s.at(0) == "0") &&
+        a.iter().filter(|l| l[0] == "clip").map(|l| l.get(1).and_then(|v| v.parse::<usize>().ok())).eq((1..=total).map(Some))
 }
 
 /// 音声のある段数だけを比べる。マルチカム内部の状態や実際に鳴るかはここでは分からない。
@@ -431,8 +475,8 @@ fn check_audio(a: &Answer, expected: usize) -> Option<Text> {
     match get(a, "audio_tracks").and_then(|line| line.at(0).parse::<usize>().ok()) {
         Some(n) if n >= expected => None,
         Some(n) => Some(text!(
-            "タイムラインを追加しました。音声を{expected}トラック分送りましたが、DaVinciで音声クリップを確認できたのは{n}トラックです。新しいタイムラインとマルチカム内の音声を確認してください。",
-            "Timeline added. Audio tracks sent: {expected}. Tracks with clips reported by DaVinci: {n}. Check the new timeline and the audio inside the multicam clip."
+            "タイムラインを追加しました。音声を{expected}トラック分送りましたが、DaVinciで音声クリップを確認できたのは{n}トラックです。新しいタイムラインの音声を確認してください。",
+            "Timeline added. Audio tracks sent: {expected}. Tracks with clips reported by DaVinci: {n}. Check the audio on the new timeline."
         )),
         None => Some(text!(
             "タイムラインを追加しましたが、DaVinciから音声トラックの情報を取得できませんでした。編集前に音声を確認してください。",
@@ -474,6 +518,18 @@ mod tests {
         assert_eq!(counts, [0, 1, 2]);
         assert_eq!(answer, read_lines(raw));
         assert_eq!(serde_json::to_string(&Step::Checking { done: 2, total: 4 }).unwrap(), r#"{"checking":{"done":2,"total":4}}"#);
+    }
+
+    #[test]
+    fn 不完全な素材確認のまま読み込ませない() {
+        for (lines, valid) in [
+            ("@@clip\t1\n@@clip\t2\n@@ready\t0", true),
+            ("@@clip\t1\n@@clip\t1\n@@ready\t0", false),
+            ("@@clip\t2\n@@ready\t0", false),
+            ("@@clip\t1\n@@clip\t2\n@@ready\t1", false),
+        ] {
+            assert_eq!(complete(&read_lines(lines.as_bytes()), 2), valid);
+        }
     }
 
     #[test]

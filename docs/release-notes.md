@@ -1,39 +1,33 @@
-**PGM動画がなくても、ISO収録の音声をカメラ別に書き出せます。** *(English below)*
+**DaVinci Resolveでマルチカムを開けないときに、同期済みのカメラを別トラックで渡せるようにしました。** *(English below)*
 
-収録の .drp と「Video ISO Files」「Audio Source Files」を元の並びのままにして、外側の収録フォルダを開きます。音声があれば、カメラ本体の元素材を追加せずに送信・書き出しもできます。
+すでに開けないプロジェクトは削除せず、元の素材も残してください。既存のプロジェクトを修復する機能ではありません。
 
-- **ISO収録のカメラ別WAV**　ISO動画と拡張子を除いて同じ名前のWAVを使います。音声はカメラ別のトラックに配置し、すべて有効にします。必要な音だけを残してください。
-- **ISO動画内の音声**　動画に入っている音声を使います。複数台に同じ音が入ることがあるため、編集用タイムラインでは収録時間の最も長い1台だけを有効にします。別のカメラを使うときは音声クリップの有効・無効を切り替えてください。
+1. matchbackで同じ収録を開き、「ファイル」＞「DaVinci用に書き出し…」を選びます。
+2. 音声を選び、「タイムラインの構成」を **カメラ別トラック（マルチカムなし）** にしてFCPXMLを別名で保存します。各カメラが同期位置に並びます。スイッチャーのカットは入りません。
+3. Resolveで別名の空のプロジェクトを開き、「ファイル」＞「読み込み」＞「タイムライン…」から読み込みます。編集前に再生、保存、開き直しを確認してください。
 
-DaVinciへの送信、FCPXML、Premiere用XMLに対応しています。DaVinci向けではマルチカム内にも選んだ音声を残します。映像を元素材に替えても収録音声の位置は変わりません。音声が欠けた区間は無音です。PGMがないと、合成などPGM映像が必要な区間は空白になります。matchbackのモニター再生はPGM音声のみです。
+**スイッチャーのカットも使うとき**　初期設定の「マルチカム（音声は別トラック）」を選びます。映像の切り替えを残し、音声を編集用タイムラインだけに配置します。従来の構成は「マルチカム（内部にも音声を追加）」で選べます。3種類とも直接送信とFCPXMLに対応します。
 
-DaVinciへの直接送信では、素材確認の返事を受け取ると、確認済みの本数と割合を表示します。この割合は素材の確認工程だけを示します。
+新規プロジェクトの名前に日時を付けます。送信先の準備中と素材確認中の応答停止を区別し、素材の確認結果が不足したら読み込みを中止します。新規プロジェクトの保存を確認できないときは、成功と表示しません。
 
-以前のタイムラインは変更しません。同じ収録を開き直して再送信してください。2時間の検証用収録で書き出し位置を検査しました。ResolveとPremiereの実機での読み込み・再生は未確認です。
+2時間のテスト素材で出力構造と配置を検査しました。Resolve本体での強制終了は再現できておらず、実機での読み込みと保存は未確認です。
 
-**Macで更新できないとき**
-
-プロジェクトを保存してmatchbackを終了します。`matchback_0.2.6_macos.dmg` を開き、matchbackを「アプリケーション」にドラッグして以前のアプリを置き換えます。ディスクイメージを取り出し、「アプリケーション」から起動してください。AppleシリコンとIntel Macに対応しています。
-
-**Windows**　`matchback_0.2.6_x64-setup.exe` を開いてください。
+**Mac**　`matchback_0.2.7_macos.dmg` を開いてアプリケーションにコピーします。 **Windows**　`matchback_0.2.7_x64-setup.exe` を開きます。
 
 ---
 
-**Export camera audio from ISO recordings even when the PGM video is missing.**
+**You can now export synced camera tracks without creating a multicam clip in DaVinci Resolve.**
 
-Open the top recording folder. Keep the .drp, Video ISO Files and Audio Source Files in their original locations. If ISO audio is available, you can export without adding camera originals.
+Keep the original media and existing projects. This update cannot repair a project that already fails to open.
 
-- **Separate camera WAV files** uses the WAVs whose names match the ISO videos, excluding extensions. Each camera has its own track, enabled by default. Keep only the audio you need.
-- **Audio in ISO videos** uses embedded audio. Several cameras may carry the same mix, so only the longest camera recording is enabled on the edit timeline. Enable or disable clips to change the active audio.
+1. Open the recording in matchback and choose File > Export for DaVinci….
+2. Choose your audio and select **One track per camera (no multicam)**. Save the FCPXML under a new name. This layout stacks synced cameras without switcher cuts.
+3. In a new, empty Resolve project with a different name, choose File > Import > Timeline…. Check playback, save and reopen the project before editing.
 
-Both options work with Send to DaVinci, FCPXML and Premiere XML. DaVinci exports also include the selected audio inside the multicam clip. Replacing video with camera originals preserves ISO audio timing. Missing audio stays silent. Without PGM, sections that require the PGM picture, such as composites, are blank. The matchback monitor still plays PGM audio only.
+To keep switcher cuts, use the new default, **Multicam with separate audio tracks**. Audio stays on the edit timeline. The previous layout is available as “Multicam with audio inside and on separate tracks”. All three layouts work with direct send and FCPXML export.
 
-Direct sends show a count and percentage as media checks return from DaVinci. This percentage covers only the media check.
+New project names include the date and time. If DaVinci stops responding, matchback distinguishes destination setup from media checks. Incomplete checks stop the import. A new project must report a successful save before matchback reports success.
 
-Reopen your recording and send again. Existing timelines remain unchanged. Export timing was tested with a two-hour recording. Import and playback in Resolve and Premiere have not been verified.
+We checked the structure and timing of exports from a two-hour test recording. We have not reproduced the crash in Resolve or verified import and saving in the editor itself.
 
-**If you cannot update on Mac**
-
-Save your project and quit matchback. Open `matchback_0.2.6_macos.dmg` and drag matchback into Applications, replacing the previous app. Eject the disk image and launch matchback from Applications. The same download works on Apple silicon and Intel Macs.
-
-**Windows** users can run `matchback_0.2.6_x64-setup.exe`.
+**Mac** users can copy the app from `matchback_0.2.7_macos.dmg` into Applications. **Windows** users can run `matchback_0.2.7_x64-setup.exe`.

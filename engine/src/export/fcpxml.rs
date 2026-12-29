@@ -4,7 +4,7 @@
 //! - マルチカムの頭は、収録の開始タイムコード
 //! - 角度の中の素材は、0から数えて置く（ここでもタイムコードを足すと二重になり、絵が固まる）
 //! - 素材のタイムコードがDaVinciの読みと違うと、読み込みが丸ごと失敗する
-use super::Audio;
+use super::{Audio, Layout};
 use super::xml::{El, el, url};
 use crate::show::Show;
 use crate::media::Media;
@@ -82,10 +82,14 @@ pub fn write(show: &Show, plan: &Plan, name: &str, multicam: &str) -> String {
 }
 
 pub fn write_with_audio(show: &Show, plan: &Plan, name: &str, multicam: &str, audio: Audio) -> String {
-    document(show, plan, name, multicam, audio).page()
+    write_layout(show, plan, name, multicam, audio, Layout::Embedded)
 }
 
-pub(super) fn document(show: &Show, plan: &Plan, name: &str, multicam: &str, audio: Audio) -> El {
+pub fn write_layout(show: &Show, plan: &Plan, name: &str, multicam: &str, audio: Audio, layout: Layout) -> String {
+    document(show, plan, name, multicam, audio, layout).page()
+}
+
+pub(super) fn document(show: &Show, plan: &Plan, name: &str, multicam: &str, audio: Audio, layout: Layout) -> El {
     let rate = show.clock.rate;
     let at = |k: i64| Sec::frames(k, rate);
     let t0 = at(show.origin);
@@ -94,13 +98,18 @@ pub(super) fn document(show: &Show, plan: &Plan, name: &str, multicam: &str, aud
     let base = shelf.format(show.size(), rate);
 
     let mut cam = el("multicam").a("format", &base).a("tcStart", t0).a("tcFormat", drop);
-    let inputs = audio.inputs(plan);
+    let tracks = layout == Layout::Tracks;
+    // 通常トラックでは本番全体に1つの土台を置く。音声も映像もその頭から数える。
+    let mut bed = el("gap").a("name", "Gap").a("offset", t0).a("start", "0s").a("duration", at(show.total));
+    let mut video_lane = 0;
+    let inputs = audio.inputs(plan).filter(|_| layout == Layout::Embedded);
     for (num, angle) in &plan.angles {
         if angle.pieces.is_empty() { continue }
+        video_lane += 1;
         let mut lane = el("mc-angle").a("name", &angle.name).a("angleID", format!("angle{num}"));
         let mut now = 0;
         for p in &angle.pieces {
-            if p.start > now {
+            if !tracks && p.start > now {
                 lane = lane.c(el("gap").a("name", "Gap").a("offset", at(now)).a("start", "0s").a("duration", at(p.start - now)));
             }
             let (id, s0, m) = shelf.asset(&p.path);
@@ -109,7 +118,11 @@ pub(super) fn document(show: &Show, plan: &Plan, name: &str, multicam: &str, aud
             let format = shelf.format(m.size, m.rate);
             let mut clip = el("clip").a("name", m.name()).a("offset", at(p.start)).a("duration", long).a("start", start).a("format", format).a("tcFormat", form(m.drop())).c(video);
             // マルチカムを開いたときには各アングルの音を残す。ミュートは編集用タイムラインだけ。
-            if audio.includes(p.kind) && m.channels() > 0 {
+            if tracks {
+                bed = bed.c(clip.a("lane", video_lane));
+                continue;
+            }
+            if layout == Layout::Embedded && audio.includes(p.kind) && m.channels() > 0 {
                 clip = clip.all(sounds(&id, m, start, start, long, true));
             } else if let Some(parts) = inputs.and_then(|tracks| tracks.get(num)) {
                 // ISO側の音声はカメラの録画開始や補正とは別の時計で進む。
@@ -125,7 +138,7 @@ pub(super) fn document(show: &Show, plan: &Plan, name: &str, multicam: &str, aud
             lane = lane.c(clip);
             now = p.end;
         }
-        cam = cam.c(lane);
+        if !tracks { cam = cam.c(lane) }
     }
 
     // 音声はカメラ別のレーンに置き、各断片の頭が入るカットにつなぐ。
@@ -135,8 +148,12 @@ pub(super) fn document(show: &Show, plan: &Plan, name: &str, multicam: &str, aud
         let lane = -(i as i64 + 1);
         for p in track.pieces {
             let (id, s0, m) = shelf.asset(&p.path);
-            let Some(cut) = plan.cuts.get(plan.cuts.partition_point(|c| c.end <= p.start)) else { continue };
-            let offset = if cut.angle.is_some_and(has_video) { t0 + at(p.start) } else { at(p.start - cut.start) };
+            let (anchor, offset) = if tracks {
+                (0, at(p.start))
+            } else {
+                let Some(cut) = plan.cuts.get(plan.cuts.partition_point(|c| c.end <= p.start)) else { continue };
+                (cut.start, if cut.angle.is_some_and(has_video) { t0 + at(p.start) } else { at(p.start - cut.start) })
+            };
             let start = s0 + Sec::frames(p.src, m.rate);
             let long = at(p.end - p.start);
             let inner = sounds(&id, m, start, start, long, false);
@@ -148,11 +165,14 @@ pub(super) fn document(show: &Show, plan: &Plan, name: &str, multicam: &str, aud
                 clip = clip.a("tcFormat", drop);
             }
             if track.muted { clip = clip.a("enabled", 0) }
-            sound.entry(cut.start).or_insert_with(Vec::new).push(clip.all(inner));
+            sound.entry(anchor).or_insert_with(Vec::new).push(clip.all(inner));
         }
     }
     let mut spine = el("spine");
-    for c in &plan.cuts {
+    if tracks {
+        spine = spine.c(bed.all(sound.remove(&0).unwrap_or_default()));
+    }
+    for c in plan.cuts.iter().filter(|_| !tracks) {
         let long = at(c.end - c.start);
         let audio = sound.remove(&c.start).unwrap_or_default();
         let Some(num) = c.angle.filter(|&n| has_video(n)) else {
@@ -177,9 +197,10 @@ pub(super) fn document(show: &Show, plan: &Plan, name: &str, multicam: &str, aud
 
     let seq = el("sequence").a("format", &base).a("duration", at(show.total)).a("tcStart", t0).a("tcFormat", drop).a("audioLayout", "stereo").a("audioRate", "48k").c(spine);
     let project = el("project").a("name", name).c(seq);
-    let resources = el("resources")
-        .all(shelf.out)
-        .c(el("effect").a("id", "fx1").a("name", "Cross Dissolve").a("uid", DISSOLVE))
-        .c(el("media").a("id", "mc1").a("name", multicam).c(cam));
+    let mut resources = el("resources").all(shelf.out);
+    if !tracks {
+        resources = resources.c(el("effect").a("id", "fx1").a("name", "Cross Dissolve").a("uid", DISSOLVE))
+            .c(el("media").a("id", "mc1").a("name", multicam).c(cam));
+    }
     el("fcpxml").a("version", "1.8").c(resources).c(el("library").c(el("event").a("name", "matchback").c(project)))
 }

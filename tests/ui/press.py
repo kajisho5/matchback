@@ -139,7 +139,7 @@ def main():
             elif what == "audio":
                 page.locator("section[aria-live] button", has_text="Premiere").click()
                 if to:
-                    page.locator("dialog select").select_option(to)
+                    page.locator("dialog select:not(#timeline-layout)").select_option(to)
             elif what == "last":
                 page.locator("[role=menu] button").last.click()
             elif what == "menu":
@@ -189,7 +189,7 @@ def main():
                 # 書き出しが終わる前に、数値とバーに同じ進み具合が出る
                 page.goto(f"http://127.0.0.1:{web.server_address[1]}/?lang={lang}&scene=" + quote("書き出し中"))
                 page.locator("section[aria-live] button", has_text="Premiere").click()
-                assert page.locator("dialog select").input_value() == "pgm"
+                assert page.locator("dialog select:not(#timeline-layout)").input_value() == "pgm"
                 page.locator("dialog button.go").click()
                 page.locator('dialog [role=progressbar][aria-valuenow="37"]').wait_for()
                 assert "37%" in page.locator("dialog").inner_text()
@@ -201,17 +201,26 @@ def main():
                 name = "ファイル出力" if kind == "fcpxml" else "ISO音声"
                 page.goto(f"http://127.0.0.1:{web.server_address[1]}/?lang=ja&scene=" + quote(name))
                 page.locator("section[aria-live] button", has_text="Premiere" if kind == "premiere" else "DaVinci").first.click()
-                assert page.locator("dialog select").input_value() == ("pgm" if kind == "premiere" else "both")
-                page.locator("dialog select").select_option(mode)
+                assert page.locator("dialog select:not(#timeline-layout)").input_value() == ("pgm" if kind == "premiere" else "both")
+                page.locator("dialog select:not(#timeline-layout)").select_option(mode)
                 assert ("マルチカム内" in page.locator("dialog").inner_text()) == (kind != "premiere")
+                layout = "separate"
+                if kind != "premiere":
+                    pick = page.locator("#timeline-layout")
+                    assert pick.input_value() == "separate"
+                    layout = {"wav": "tracks", "iso": "embedded"}.get(mode, "separate")
+                    pick.select_option(layout)
+                    if layout == "tracks":
+                        assert "切り替えは入りません" in page.locator("dialog").inner_text()
                 page.locator("dialog button.go").click()
                 cmd = "send " if kind == "send" else "write "
                 page.wait_for_function("cmd => window.__asked.some(x => x.startsWith(cmd))", arg=cmd)
                 call = page.evaluate("cmd => window.__asked.find(x => x.startsWith(cmd))", cmd)
+                assert f'"layout":"{layout}"' in call
                 assert f'"audio":"{mode}"' in call and (kind == "send" or f'"kind":"{kind}"' in call), call
         for case, mode in [("WAVのみ", "wav"), ("ISO動画のみ", "iso"), ("PGM音声なし", "originals"), ("元素材音声なし", "pgm"), ("音声なし", "pgm")]:
             scene(case)
-            assert page.locator("dialog select").count() == 0
+            assert page.locator("dialog select:not(#timeline-layout)").count() == 0
             page.locator("dialog button.go").click()
             page.wait_for_function("() => window.__asked.some(x => x.startsWith('write '))")
             assert f'"audio":"{mode}"' in page.evaluate("window.__asked.find(x => x.startsWith('write '))")

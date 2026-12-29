@@ -1,14 +1,28 @@
 //! 開発と検査のための、画面の無い matchback。配るアプリには入れない。
 //!
-//! 同期する: matchback-cli ISO収録のフォルダかPGM収録のファイル 元素材のフォルダ [--fcpxml 出力] [--premiere 出力] [--audio pgm|originals|both|wav|iso] [--json 出力]
-//! 送る:     matchback-cli send 答え.json open|new 作業用のフォルダ [--audio pgm|originals|both|wav|iso] [--expect プロジェクト名] [--move 手元の場所 送り先での場所] [--stop-after 秒]
+//! 同期する: matchback-cli ISO収録のフォルダかPGM収録のファイル 元素材のフォルダ [--fcpxml 出力] [--premiere 出力] [--audio pgm|originals|both|wav|iso] [--layout separate|embedded|tracks] [--json 出力]
+//! 送る:     matchback-cli send 答え.json open|new 作業用のフォルダ [--audio pgm|originals|both|wav|iso] [--layout separate|embedded|tracks] [--expect プロジェクト名] [--move 手元の場所 送り先での場所] [--stop-after 秒]
 //! 見る:     matchback-cli look 作業用のフォルダ
-use engine::export::{self, Audio};
+use engine::export::{self, Audio, Layout, Target};
 use engine::matching::{Found, Matcher, Status, settle, settle_bare};
 use engine::tools::Stop;
 use engine::{atem, cuts, folder, pgm, plan, resolve, show, words};
 use std::path::Path;
 use std::time::Instant;
+
+/// --layout tracks はマルチカムなし、embedded は内部にも音声を置く。
+fn layout(args: &[String]) -> Layout {
+    let Some(i) = args.iter().position(|s| s == "--layout") else { return Layout::default() };
+    match args.get(i + 1).map(String::as_str) {
+        Some("tracks") => Layout::Tracks,
+        Some("embedded") => Layout::Embedded,
+        Some("separate") => Layout::Separate,
+        _ => {
+            eprintln!("--layout は separate、embedded、tracks のいずれかを指定してください。");
+            std::process::exit(2);
+        }
+    }
+}
 
 fn audio(args: &[String]) -> Audio {
     let Some(i) = args.iter().position(|s| s == "--audio") else { return Audio::Pgm };
@@ -33,7 +47,7 @@ fn main() {
         _ => {}
     }
     if args.len() < 2 {
-        eprintln!("使い方: matchback-cli ISO収録のフォルダ 元素材のフォルダ [--fcpxml 出力] [--premiere 出力] [--audio pgm|originals|both|wav|iso] [--json 出力]");
+        eprintln!("使い方: matchback-cli ISO収録のフォルダ 元素材のフォルダ [--fcpxml 出力] [--premiere 出力] [--audio pgm|originals|both|wav|iso] [--layout separate|embedded|tracks] [--json 出力]");
         std::process::exit(2);
     }
     if let Err(e) = run(&args) {
@@ -62,7 +76,7 @@ fn send(args: &[String]) -> i32 {
         eprintln!("{e}");
         return 1;
     }
-    let order = resolve::Order { show: &a.show, plan: &a.plan, audio, to, expect: opt("--expect", 1), en: args.iter().any(|a| a == "--en"), desk: Path::new(&args[3]) };
+    let order = resolve::Order { show: &a.show, plan: &a.plan, audio, layout: layout(args), to, expect: opt("--expect", 1), en: args.iter().any(|a| a == "--en"), desk: Path::new(&args[3]) };
     let stop = Stop::default();
     if let Some(s) = opt("--stop-after", 1).and_then(|s| s.parse().ok()) {
         let stop = stop.clone();
@@ -134,11 +148,11 @@ fn run(args: &[String]) -> engine::trouble::Result<()> {
     let plan = plan::build(&show, &found.iter().collect::<Vec<_>>());
     println!("補正した所{:?}\n{:.1}秒", plan.slips.iter().map(|s| (s.camera, s.at, s.seen)).collect::<Vec<_>>(), t.elapsed().as_secs_f64());
     let names = words::names(&show.name, args.iter().any(|a| a == "--en"));
-    for (key, premiere) in [("--fcpxml", false), ("--premiere", true)] {
+    for (key, target) in [("--fcpxml", Target::Davinci(layout(args))), ("--premiere", Target::Premiere)] {
         if let Some(p) = opt(key) {
             let audio = audio(args);
             audio.check(&plan).map_err(engine::trouble::Trouble::Say)?;
-            export::save(&show, &plan, &names, premiere, audio, Path::new(p), |_| {})?;
+            export::save(&show, &plan, &names, target, audio, Path::new(p), |_| {})?;
         }
     }
     if let Some(p) = opt("--json") {
