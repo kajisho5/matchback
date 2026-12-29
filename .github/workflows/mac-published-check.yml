@@ -1,0 +1,64 @@
+name: 配布済みのMacアプリで更新を比較
+on:
+  push:
+    branches: [qa/mac-published-updater]
+permissions:
+  contents: read
+jobs:
+  published:
+    runs-on: macos-26
+    timeout-minutes: 8
+    steps:
+      - name: 公開済みの0.2.0を確認し、同じアプリを2か所から起動する
+        run: |
+          set -euo pipefail
+          curl -fLsS --retry 2 https://github.com/kajisho5/matchback/releases/download/v0.2.0/matchback_0.2.0_macos.dmg -o original.dmg
+          echo "89f6d82c91359843b515f33a2f9bfd86ffa22bb62ecb19c5a274c1222fa05108  original.dmg" | shasum -a 256 -c -
+          curl -fsSL https://raw.githubusercontent.com/kajisho5/matchback/main/updater/latest.json | jq -e '.version == "0.2.7"'
+          test ! -e /Applications/matchback.app
+          hdiutil attach -nobrowse original.dmg
+          codesign --verify --deep --strict /Volumes/matchback/matchback.app
+          ditto /Volumes/matchback/matchback.app /Applications/matchback.app
+          mkdir shots
+          python3 - <<'PY'
+          import os, time, subprocess, plistlib
+          from pathlib import Path
+          log = Path.home() / "Library/Application Support/io.github.kajisho5.matchback/matchback.log"
+          env = os.environ | {"MATCHBACK_UPDATE_NOW": "1"}
+          def version(app):
+              return plistlib.loads((app / "Contents/Info.plist").read_bytes())["CFBundleShortVersionString"]
+          for number, folder in enumerate(["/Volumes/matchback", "/Applications"]):
+              app = Path(folder) / "matchback.app"
+              exe = app / "Contents/MacOS/matchback"
+              print(folder, "before", version(app), "readonly", bool(os.statvfs(exe).f_flag & os.ST_RDONLY), flush=True)
+              assert version(app) == "0.2.0"
+              p = subprocess.Popen([str(exe), "-AppleLanguages", "(ja)"], env=env)
+              try:
+                  for i in range(45 if number == 0 else 120):
+                      time.sleep(1)
+                      if log.exists() and "matchback 0.2.7 " in log.read_text(): break
+                      if i in (9,24):
+                          subprocess.run(["screencapture", "-x", f"shots/{number}-{i}.png"])
+                  time.sleep(2)
+                  subprocess.run(["screencapture", "-x", f"shots/{number}-after.png"])
+                  print(folder, "after", version(app), "first process", p.poll(), flush=True)
+                  starts = [s for s in log.read_text().splitlines() if "--- matchback " in s]
+                  print(starts, flush=True)
+                  if number == 0:
+                      assert version(app) == "0.2.0" and p.poll() is None
+                  else:
+                      assert version(app) == "0.2.7" and any("matchback 0.2.7 " in s for s in starts)
+              finally:
+                  if p.poll() is None:
+                      p.terminate()
+                      p.wait(timeout=15)
+              if number == 0:
+                  time.sleep(2)
+                  subprocess.run(["hdiutil","detach",folder],check=True)
+          PY
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: published-mac-shots
+          path: shots
+          retention-days: 3
