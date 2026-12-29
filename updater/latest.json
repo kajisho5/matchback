@@ -1,18 +1,18 @@
 {
-  "version": "0.2.5",
-  "pub_date": "2026-12-29T08:56:23Z",
+  "version": "0.2.6",
+  "pub_date": "2026-12-29T10:06:30Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTZ3pQMmhBUEZ5aSt2Q0ZxNkdMdWozRCs2Z2hHUTRVaGhNSDhFdXFPeURFampRR0J0a2JzVDNOUHk4UVlXVTV0MllaeWdOZWNlbERlMmFPRDJva3Z0TlMwVVlQK2xLa3c4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NTM0NTM5CWZpbGU6bWF0Y2hiYWNrXzAuMi41X21hY29zLmFwcC50YXIuZ3oKUHZQeFFwN1dIZ2FPeEk5RHQxR0NnRXJZakpYbkN1OHhFSlEwOThsTWhZVUxlUUNUMnRoeTB4eDl3Y0ZPeW5vdW91TkNoZDNLNHdpY2hsMGVTK1VzRHc9PQo=",
-      "url": "https://github.com/kajisho5/matchback/releases/download/v0.2.5/matchback_0.2.5_macos.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTZ3pQMmhBUEZ5aTZLdXhPeUI4blIzc1QxeGZSZzhJaXhSdmFwUlZEWmJBRG12ZlNXUkNaNndiSG5INE8vMUVvRHRkVVI3NGtmM2IwRGozVi94ZkdjRlNwWVd0UnBqTnc4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NTM4NzY1CWZpbGU6bWF0Y2hiYWNrXzAuMi42X21hY29zLmFwcC50YXIuZ3oKNUR4MXFXT0drZWQvS0tEZFhBVnRBa1hWMGlYRXNZN3duVDZ1YU5Wd1d1Y1BsUzRaaG5NWCtVSjdVaTdxdW51SnJUeHBHVloveDRFaFFGV0dlaFRiQXc9PQo=",
+      "url": "https://github.com/kajisho5/matchback/releases/download/v0.2.6/matchback_0.2.6_macos.app.tar.gz"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTZ3pQMmhBUEZ5aSt2Q0ZxNkdMdWozRCs2Z2hHUTRVaGhNSDhFdXFPeURFampRR0J0a2JzVDNOUHk4UVlXVTV0MllaeWdOZWNlbERlMmFPRDJva3Z0TlMwVVlQK2xLa3c4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NTM0NTM5CWZpbGU6bWF0Y2hiYWNrXzAuMi41X21hY29zLmFwcC50YXIuZ3oKUHZQeFFwN1dIZ2FPeEk5RHQxR0NnRXJZakpYbkN1OHhFSlEwOThsTWhZVUxlUUNUMnRoeTB4eDl3Y0ZPeW5vdW91TkNoZDNLNHdpY2hsMGVTK1VzRHc9PQo=",
-      "url": "https://github.com/kajisho5/matchback/releases/download/v0.2.5/matchback_0.2.5_macos.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTZ3pQMmhBUEZ5aTZLdXhPeUI4blIzc1QxeGZSZzhJaXhSdmFwUlZEWmJBRG12ZlNXUkNaNndiSG5INE8vMUVvRHRkVVI3NGtmM2IwRGozVi94ZkdjRlNwWVd0UnBqTnc4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NTM4NzY1CWZpbGU6bWF0Y2hiYWNrXzAuMi42X21hY29zLmFwcC50YXIuZ3oKNUR4MXFXT0drZWQvS0tEZFhBVnRBa1hWMGlYRXNZN3duVDZ1YU5Wd1d1Y1BsUzRaaG5NWCtVSjdVaTdxdW51SnJUeHBHVloveDRFaFFGV0dlaFRiQXc9PQo=",
+      "url": "https://github.com/kajisho5/matchback/releases/download/v0.2.6/matchback_0.2.6_macos.app.tar.gz"
     },
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTZ3pQMmhBUEZ5aXpQSkpWMHE4SVU1RGNScVBxU21XSGhuK2k1Mkp0SGlWRlU4K2dCTjNyS251ajIxR24rK3pHc0FWblc1QXVuRlpzVytDZk5ZdDRsY3RZVTcwbDM3UndNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NTM0MDA2CWZpbGU6bWF0Y2hiYWNrXzAuMi41X3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjIuNQpSYTBTbEsyMU5kZFJjQ3U4cjlZNFBjZTYxeHYxR1RQaTRPR3ZxTVpaaHJRWDUrbWVieEs5MGcrbUdSU1haM2tGWnVBQ0xPcm4wRUl0aW5mRjlwQWhDdz09Cg==",
-      "url": "https://github.com/kajisho5/matchback/releases/download/v0.2.5/matchback_0.2.5_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTZ3pQMmhBUEZ5aTlwOUpaZHNHeGF3aWdzQVZxQnRYM3EwTkVCM3V0cThqRXEwVG5KRnlpOE43TVN6SVlPaSt6RFlpRkRlTS9qUXVzZmFFRCtUamNEV2pGaklEZUE2RHc4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NTM3MzcyCWZpbGU6bWF0Y2hiYWNrXzAuMi42X3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjIuNgoxdm5CUUxJUUwrV0tmWU5KMGN6RHE0N0dRZHVrMHBCMWE2b001ZGhGakh3NE5aeXZaZy9mbnorekp5N2krWm9EbEZOeWdGNWdISG9EOGt6WFUvNmxCQT09Cg==",
+      "url": "https://github.com/kajisho5/matchback/releases/download/v0.2.6/matchback_0.2.6_x64-setup.exe"
     }
   }
 }
