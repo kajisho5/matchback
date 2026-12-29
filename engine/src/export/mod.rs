@@ -24,6 +24,14 @@ struct Track<'a> {
 }
 
 impl Audio {
+    fn includes(self, kind: Kind) -> bool {
+        match kind {
+            Kind::Original => self != Self::Pgm,
+            Kind::Program => self != Self::Originals,
+            Kind::Iso => false,
+        }
+    }
+
     /// 映像と同じ断片を使い、カットやアングルの選択には連動させない。
     /// 元素材が途切れた区間のISO音声や、まだ位置の決まらない素材は入れない。
     fn tracks(self, plan: &Plan) -> Vec<Track<'_>> {
@@ -31,8 +39,8 @@ impl Audio {
         let numbers = std::iter::once(plan.program).chain(plan.angles.keys().copied().filter(|&n| n != plan.program));
         for n in numbers {
             let pgm = n == plan.program;
-            if (pgm && self == Self::Originals) || (!pgm && self == Self::Pgm) { continue }
             let kind = if pgm { Kind::Program } else { Kind::Original };
+            if !self.includes(kind) { continue }
             let pieces: Vec<_> = plan.angles[&n].pieces.iter()
                 .filter(|p| p.kind == kind && p.end > p.start && plan.media[&p.path].channels() > 0)
                 .collect();
@@ -41,6 +49,10 @@ impl Audio {
             }
         }
         tracks
+    }
+
+    pub(crate) fn track_count(self, plan: &Plan) -> usize {
+        self.tracks(plan).len()
     }
 
     /// タイムラインに実際に配置できるPGM音声の有無と、音声のあるカメラの台数。
@@ -226,16 +238,95 @@ mod tests {
         assert_eq!((p.start, p.end, p.src), (0, 270, 60));
         let xml = fcpxml::write_with_audio(&show, &plan, "test", "multi", Audio::Both);
         let spine = xml.split_once("<spine>").unwrap().1;
-        assert_eq!(spine.matches("<audio ").count(), 4);
+        assert_eq!(spine.matches("<audio ").count(), 5);
         assert_eq!(spine.matches("enabled=\"0\"").count(), 2);
         assert_eq!(spine.matches("Program Audio").count(), 2);
         assert!(spine.contains("Cam 1 · original-1.mov\" lane=\"-2\" offset=\"3600s\" start=\"7201s\" duration=\"9s\""));
         assert!(spine.contains("Cam 2 · original-2.mov\" lane=\"-3\" offset=\"3607s\" start=\"0s\" duration=\"10s\""));
         assert!(!spine.contains("iso-") && !spine.contains("original-3.mov"));
         let xml = fcpxml::write_with_audio(&show, &plan, "test", "multi", Audio::Originals);
-        assert_eq!(xml.matches("<audio ").count(), 2);
+        assert_eq!(xml.split_once("<spine>").unwrap().1.matches("<audio ").count(), 3);
         assert!(!xml.contains("Program Audio") && !xml.contains("enabled=\"0\""));
-        assert_eq!(fcpxml::write(&show, &plan, "test", "multi").matches("<audio ").count(), 2);
+        assert_eq!(fcpxml::write(&show, &plan, "test", "multi").split_once("<spine>").unwrap().1.matches("<audio ").count(), 2);
+    }
+
+    #[test]
+    fn マルチカム内の音声も選択に従い二重再生しない() {
+        let (show, plan) = cameras();
+        for (mode, streams, tracks) in [(Audio::Pgm, 2, 1), (Audio::Originals, 3, 2), (Audio::Both, 5, 3)] {
+            let xml = fcpxml::write_with_audio(&show, &plan, "test", "multi", mode);
+            let (angles, spine) = xml.split_once("<spine>").unwrap();
+            assert_eq!(mode.track_count(&plan), tracks);
+            assert_eq!(angles.matches("<audio ").count(), streams);
+            assert_eq!(spine.matches("<audio ").count(), streams);
+            assert!(!angles.contains("enabled=\"0\""));
+            assert_eq!(spine.matches("srcEnable=\"video\"").count(), plan.cuts.len() * 2);
+            for clip in angles.split("<clip name=\"").skip(1) {
+                let (name, body) = clip.split_once('"').unwrap();
+                let body = body.split_once("</clip>").unwrap().0;
+                let wanted = match name {
+                    "original-1.mov" if mode != Audio::Pgm => 1,
+                    "original-2.mov" if mode != Audio::Pgm => 2,
+                    "1.mov" | "2.mov" if mode != Audio::Originals => 1,
+                    _ => 0,
+                };
+                assert_eq!(body.matches("<audio ").count(), wanted, "{name}");
+                let video = body.split_once("<video ").unwrap().1.split_once("/>").unwrap().0;
+                for (i, sound) in body.split("<audio ").skip(1).enumerate() {
+                    let sound = sound.split_once("/>").unwrap().0;
+                    assert!(video.split_whitespace().all(|attr| sound.split_whitespace().any(|s| s == attr)));
+                    assert!(sound.contains(&format!("lane=\"-{}\"", i + 1)));
+                    assert_eq!(sound.contains("srcID=\"2\""), i == 1);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn 二時間を超える分数レートの収録でずれの補正を内外の音声にも反映する() {
+        use crate::matching::{Found, Status};
+        use crate::timecode::Sec;
+        let mut show = recording(vec![2]);
+        let rate = Rate { num: 60000, den: 1001 };
+        show.clock = Clock::new(rate, true);
+        show.origin = show.clock.frame("23:00:00;00").unwrap();
+        show.total = 432000;
+        show.program.truncate(1);
+        let pgm = &mut show.program[0].media;
+        pgm.rate = rate;
+        pgm.frames = show.total;
+        pgm.seconds = show.total as f64 / rate.fps();
+        let mut m = pgm.clone();
+        m.path = "stage.mov".into();
+        m.rate.num /= 2;
+        m.frames = show.total / 2 + 600;
+        m.tc = Some("01:00:00;00".into());
+        let camera = Found { camera: Some(1), lag: 1.001, slope: 0.00005, status: Status::Matched, ..Found::new(m) };
+        show.cameras.insert(1, crate::show::Camera { name: "Cam".into(), ..Default::default() });
+        show.shots = (0..360).map(|i| Shot {
+            start: i * 1200, end: (i + 1) * 1200, mix: 0,
+            source: if i % 2 == 0 { Source::Camera(1) } else { Source::Program("PGM".into()) },
+        }).collect();
+        let plan = plan::build(&show, &[&camera]);
+        assert!(!plan.slips.is_empty());
+        let xml = fcpxml::write_with_audio(&show, &plan, "test", "multi", Audio::Originals);
+        let (angles, spine) = xml.split_once("<spine>").unwrap();
+        let pieces = &plan.angles[&1].pieces;
+        assert_eq!(angles.matches("<audio ").count(), pieces.len());
+        assert_eq!(spine.matches("<audio ").count(), pieces.len());
+        let mut next = 0;
+        for p in pieces {
+            assert_eq!(p.start, next);
+            let start = Sec::frames(camera.media.start() + p.src, camera.media.rate);
+            let duration = Sec::frames(p.end - p.start, rate);
+            let position = Sec::frames(show.origin + p.start, rate);
+            let source = format!("offset=\"{start}\" start=\"{start}\" duration=\"{duration}\"");
+            assert_eq!(angles.matches(&source).count(), 1);
+            assert_eq!(spine.matches(&source).count(), 1);
+            assert!(spine.contains(&format!("offset=\"{position}\" start=\"{start}\" duration=\"{duration}\"")));
+            next = p.end;
+        }
+        assert_eq!(next, show.total);
     }
 
     #[test]

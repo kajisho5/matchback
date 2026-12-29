@@ -148,6 +148,7 @@ export function AudioDialog({ show, output, initial, deliver, close }: {
           <p className="text-warn">{silent ? w.silent : cameras ? w.noPgm : w.noOriginals}</p>
         )}
         {!silent && <p className="mt-3 text-sub" aria-live="polite">{mode === "pgm" ? w.pgm : mode === "both" ? w.both(cameras) : w.originals(cameras)}</p>}
+        {!silent && output !== "premiere" && <p className="mt-3" aria-live="polite">{mode === "pgm" ? w.pgmAngle : w.cameraAngles}</p>}
       </div>
     ),
     buttons: [{ label: t.cancel, run: close }, { label: output === "send" ? t.next.send : t.next[output], go: true, run: () => deliver(mode) }],

@@ -55,7 +55,12 @@ pub fn send(app: &Arc<Shared>, to: To, audio: engine::export::Audio, expect: Opt
             d.sending = None;
             d.davinci = Some(now);
             match got {
-                Ok(s) => (d.sent, d.changed) = (Some(s), d.plan.as_deref() != Some(plan.as_ref())),
+                Ok(s) => {
+                    if let Some(message) = s.audio_warning.clone() {
+                        d.trouble = Some(Trouble::Audio(message));
+                    }
+                    (d.sent, d.changed) = (Some(s), d.plan.as_deref() != Some(plan.as_ref()));
+                }
                 Err(Problem::Cancelled) => {}
                 Err(p) => d.trouble = Some(Trouble::Send(p)),
             }

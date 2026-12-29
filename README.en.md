@@ -62,6 +62,8 @@ When a new version is out, a button appears at the top of the window. One click 
 2. **Drop the camera originals.** Folders from every camera can go in together.
 3. **Press Send to DaVinci.** The timeline is added to the open project. If DaVinci is not running, it opens and creates a new project.
 
+For DaVinci, choose the audio when sending or exporting. Choose “PGM + camera originals” to include synced camera audio inside the multicam clip. The edit timeline starts with only PGM audio enabled. Enable the camera audio clips you want to use. Send again to get a new timeline. Existing timelines stay unchanged.
+
 In the monitor, the ISO recording (or PGM, without one) is on the left and the original on the right. When the picture runs unbroken across the wipe, the clip is in sync.
 
 A clip that can't be synced automatically turns orange and is marked “Review”. Choose its camera on the right, use Offset until the two halves join, and press Set This Position. Get within 0.3 seconds, and matchback finds the exact frame.

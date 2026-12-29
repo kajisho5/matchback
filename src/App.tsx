@@ -195,7 +195,7 @@ function Bench({ view, show, lanes, over, recents, commands, title, told, save, 
   const [front, setFront] = useState("monitor");
   const [to, setTo] = useState<To>("open");
   const [output, setOutput] = useState<"send" | "premiere" | "fcpxml" | null>(null);
-  const [lastAudio, setLastAudio] = useState<ExportAudio>("pgm");
+  const [lastAudio, setLastAudio] = useState<{ davinci: ExportAudio; premiere: ExportAudio }>({ davinci: "both", premiere: "pgm" });
   const [anyway, setAnyway] = useState(false);
   const [writing, setWriting] = useState<number | null>(null);
   const [wrote, setWrote] = useState<{ kind: "premiere" | "fcpxml"; path: string } | null>(null);
@@ -293,7 +293,9 @@ function Bench({ view, show, lanes, over, recents, commands, title, told, save, 
   const deliver = (mode: ExportAudio) => {
     if (!output) return;
     setOutput(null);
-    setLastAudio(mode);
+    if (show.sound && show.audio_cameras > 0) {
+      setLastAudio((last) => ({ ...last, [output === "premiere" ? "premiere" : "davinci"]: mode }));
+    }
     if (output !== "send") return void write(output, mode);
     const d = view.davinci;
     const add = to === "open" && d?.state === "open" && d.project !== null;
@@ -406,7 +408,7 @@ function Bench({ view, show, lanes, over, recents, commands, title, told, save, 
       <StatusBar view={view} lanes={lanes} k={k} sel={sel} choose={choose} openFile={openFile} go={jump} told={told} />
       {view.trouble && <TroubleDialog trouble={view.trouble} act={act} open={openName} />}
       {anyway && <AnywayDialog names={view.files.filter((f) => f.used && f.state === "undecided").map((f) => f.name)} close={() => setAnyway(false)} send={() => setOutput("send")} open={openName} />}
-      {output && <AudioDialog show={show} output={output} initial={lastAudio} deliver={deliver} close={() => setOutput(null)} />}
+      {output && <AudioDialog show={show} output={output} initial={output === "premiere" ? lastAudio.premiere : lastAudio.davinci} deliver={deliver} close={() => setOutput(null)} />}
       {writing !== null && <Dialog close={() => {}} say={{ title: t.dialog.writing, body: <span className="flex items-center gap-2" data-says><Meter part={writing} /></span>, buttons: [] }} />}
       {wrote && <WroteDialog {...wrote} close={() => setWrote(null)} />}
     </Shell>

@@ -26,7 +26,7 @@ SCENES = {
     "開けない素材": [], "受け付けない": [], "書けない": [], "失敗": [], "動画が無い": [], "最新": [], "更新失敗": [], "更新中": [], "別の物を開く": [], "PGMだけ": ["row 2"], "PGMだけの検出中": [], "PGMだけの一時停止": [], "カットの失敗": [],
     "そろった：ファイル": ["menu 0"], "そろった：最近使った物": ["menu 0", "over 1"], "そろった：編集": ["row 2", "menu 1"], "そろった：表示": ["menu 2"], "そろった：ヘルプ": ["menu 3"],
     "そろった：右クリック": ["right 3"], "そろった：設定": ["key Control+,"], "そろった：アプリについて": ["menu 3", "last"], "送信中：閉じる": ["key Control+Shift+W"],
-    "そろった：音声": ["audio both"], "PGM音声なし": ["audio"], "元素材音声なし": ["audio"], "音声なし": ["audio"],
+    "そろった：音声": ["audio both"], "そろった：カメラ音声": ["davinci"], "音声の確認": [], "PGM音声なし": ["audio"], "元素材音声なし": ["audio"], "音声なし": ["audio"],
     "ヘルプの窓": [],
 }
 # 英語の言葉は長い。はみ出さないかを、いちばん小さい窓でも見る
@@ -133,6 +133,8 @@ def main():
             what, _, to = s.partition(" ")
             if what == "key":
                 page.keyboard.press(to)
+            elif what == "davinci":
+                page.locator("section[aria-live] button", has_text="DaVinci").first.click()
             elif what == "audio":
                 page.locator("section[aria-live] button", has_text="Premiere").click()
                 if to:
@@ -198,7 +200,9 @@ def main():
                 name = "ファイル出力" if kind == "fcpxml" else "そろった"
                 page.goto(f"http://127.0.0.1:{web.server_address[1]}/?lang=ja&scene=" + quote(name))
                 page.locator("section[aria-live] button", has_text="Premiere" if kind == "premiere" else "DaVinci").first.click()
+                assert page.locator("dialog select").input_value() == ("pgm" if kind == "premiere" else "both")
                 page.locator("dialog select").select_option(mode)
+                assert ("マルチカム内" in page.locator("dialog").inner_text()) == (kind != "premiere")
                 page.locator("dialog button.go").click()
                 cmd = "send " if kind == "send" else "write "
                 page.wait_for_function("cmd => window.__asked.some(x => x.startsWith(cmd))", arg=cmd)

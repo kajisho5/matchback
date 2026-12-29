@@ -60,6 +60,18 @@ impl<'a> Shelf<'a> {
     }
 }
 
+/// 最初の音声は映像の下、音声だけのクリップでは主段。別ストリームの音声はさらに下に置く。
+/// 映像と同じファイルの同じ時刻を参照する。素材の開始TCを二重に足さない。
+fn sounds<'a>(id: &'a str, m: &'a Media, start: Sec, long: Sec, with_video: bool) -> impl Iterator<Item = El> + 'a {
+    m.audio.iter().enumerate().map(move |(i, _)| {
+        let lane = i + usize::from(with_video);
+        let mut e = el("audio").a("ref", id).a("offset", start).a("start", start).a("duration", long).a("role", "dialogue");
+        if lane > 0 { e = e.a("lane", -(lane as i64)) }
+        if i > 0 { e = e.a("srcID", i + 1) }
+        e
+    })
+}
+
 fn form(drop: bool) -> &'static str {
     if drop { "DF" } else { "NDF" }
 }
@@ -90,9 +102,14 @@ pub(super) fn document(show: &Show, plan: &Plan, name: &str, multicam: &str, aud
             }
             let (id, s0, m) = shelf.asset(&p.path);
             let (start, long) = (s0 + Sec::frames(p.src, m.rate), at(p.end - p.start));
-            let video = el("video").a("ref", id).a("offset", start).a("duration", long).a("start", start);
+            let video = el("video").a("ref", &id).a("offset", start).a("duration", long).a("start", start);
             let format = shelf.format(m.size, m.rate);
-            lane = lane.c(el("clip").a("name", m.name()).a("offset", at(p.start)).a("duration", long).a("start", start).a("format", format).a("tcFormat", form(m.drop())).c(video));
+            let mut clip = el("clip").a("name", m.name()).a("offset", at(p.start)).a("duration", long).a("start", start).a("format", format).a("tcFormat", form(m.drop())).c(video);
+            // マルチカムを開いたときには各アングルの音を残す。ミュートは編集用タイムラインだけ。
+            if audio.includes(p.kind) && m.channels() > 0 {
+                clip = clip.all(sounds(&id, m, start, long, true));
+            }
+            lane = lane.c(clip);
             now = p.end;
         }
         cam = cam.c(lane);
@@ -108,7 +125,7 @@ pub(super) fn document(show: &Show, plan: &Plan, name: &str, multicam: &str, aud
             let offset = if cut.angle.is_some() { t0 + at(p.start) } else { at(p.start - cut.start) };
             let start = s0 + Sec::frames(p.src, m.rate);
             let long = at(p.end - p.start);
-            let inner = el("audio").a("ref", id).a("offset", start).a("start", start).a("duration", long).a("role", "dialogue");
+            let inner = sounds(&id, m, start, long, false);
             let name = track.camera.map_or_else(|| "Program Audio".into(), |n| format!("{} · {}", plan.angles[&n].name, m.name()));
             let mut clip = el("clip").a("name", name).a("lane", lane).a("offset", offset).a("start", start).a("duration", long);
             if track.camera.is_some() {
@@ -117,7 +134,7 @@ pub(super) fn document(show: &Show, plan: &Plan, name: &str, multicam: &str, aud
                 clip = clip.a("tcFormat", drop);
             }
             if track.muted { clip = clip.a("enabled", 0) }
-            sound.entry(cut.start).or_insert_with(Vec::new).push(clip.c(inner));
+            sound.entry(cut.start).or_insert_with(Vec::new).push(clip.all(inner));
         }
     }
     let mut spine = el("spine");
@@ -132,6 +149,7 @@ pub(super) fn document(show: &Show, plan: &Plan, name: &str, multicam: &str, aud
             let fx = el("filter-video").a("ref", "fx1").a("name", "Cross Dissolve");
             spine = spine.c(el("transition").a("name", "Cross Dissolve").a("offset", t0 + at(c.mix_at)).a("duration", at(c.mix)).c(fx));
         }
+        // 音声は上で独立して置いた。スイッチングで切り替わったり二重に鳴ったりしないよう映像だけを使う。
         let clip = el("mc-clip")
             .a("name", &plan.angles[&num].name)
             .a("ref", "mc1")

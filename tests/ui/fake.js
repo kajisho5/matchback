@@ -36,6 +36,7 @@
     送信中: { sending: "asking", update: { version: "9.9.9", part: null } },
     開けない素材: { trouble: { kind: "send", detail: { why: "cannot_open", files: ["C0001.MP4", "P1000417.MOV"] } } },
     受け付けない: { trouble: { kind: "send", detail: { why: "refused" } } },
+    音声の確認: { trouble: { kind: "audio", detail: { ja: "タイムラインを追加しました。音声を3トラック分送りましたが、DaVinciで音声クリップを確認できたのは1トラックです。新しいタイムラインとマルチカム内の音声を確認してください。", en: "Timeline added. Audio tracks sent: 3. Tracks with clips reported by DaVinci: 1. Check the new timeline and the audio inside the multicam clip." } } },
     書けない: { trouble: { kind: "export", detail: { ja: "この場所には書き出せません。別の場所を選んでください。", en: "The file can't be written here. Choose another location." } } },
     失敗: { trouble: { kind: "send", detail: { why: "failed", project: "冬の公演 編集", detail: { ja: "応答がありませんでした。", en: "There was no response." } } } },
     動画が無い: { show: null, files: [], project: null, trouble: { kind: "empty" } },

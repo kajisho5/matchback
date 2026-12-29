@@ -68,6 +68,8 @@ pub enum Step {
 pub struct Sent {
     pub project: String,
     pub timeline: String,
+    #[serde(default)]
+    pub audio_warning: Option<Text>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -396,7 +398,24 @@ pub fn send(o: &Order, tell: &dyn Fn(Step), stop: &Stop) -> Result<Sent, Problem
         return Err(bad(why.unwrap_or_else(|| text!("DaVinciが、タイムラインの読み込みを受け付けませんでした。", "DaVinci didn't accept the timeline."))));
     }
     system::to_front();
-    Ok(Sent { project, timeline: name })
+    let audio_warning = check_audio(&a, o.audio.track_count(&plan));
+    Ok(Sent { project, timeline: name, audio_warning })
+}
+
+/// 音声のある段数だけを比べる。マルチカム内部の状態や実際に鳴るかはここでは分からない。
+fn check_audio(a: &Answer, expected: usize) -> Option<Text> {
+    if expected == 0 { return None }
+    match get(a, "audio_tracks").and_then(|line| line.at(0).parse::<usize>().ok()) {
+        Some(n) if n >= expected => None,
+        Some(n) => Some(text!(
+            "タイムラインを追加しました。音声を{expected}トラック分送りましたが、DaVinciで音声クリップを確認できたのは{n}トラックです。新しいタイムラインとマルチカム内の音声を確認してください。",
+            "Timeline added. Audio tracks sent: {expected}. Tracks with clips reported by DaVinci: {n}. Check the new timeline and the audio inside the multicam clip."
+        )),
+        None => Some(text!(
+            "タイムラインを追加しましたが、DaVinciから音声トラックの情報を取得できませんでした。編集前に音声を確認してください。",
+            "Timeline added. DaVinci did not report the audio tracks. Check the audio before editing."
+        )),
+    }
 }
 
 /// 素材の頭のタイムコードと速さを、DaVinciの読みにそろえる。食い違ったまま書くと、読み込みが丸ごと失敗する。
@@ -415,6 +434,14 @@ fn as_davinci(m: &Media, tc: &str, drop: Option<&str>, fps: Option<&str>) -> Med
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 音声のある段が不足したときだけ知らせる() {
+        for (reply, expected, warn) in [("", 0, false), ("", 1, true), ("?", 2, true), ("0", 1, true), ("1", 3, true), ("3", 3, false), ("4", 3, false)] {
+            let answer = read_lines(format!("@@audio_tracks\t{reply}\r\n@@done\tproject").as_bytes());
+            assert_eq!(check_audio(&answer, expected).is_some(), warn);
+        }
+    }
 
     #[test]
     fn 空の返事でも止まらない() {

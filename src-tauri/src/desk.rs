@@ -160,6 +160,7 @@ pub enum Trouble {
     Project(Text),
     Send(Problem),
     Export(Text),
+    Audio(Text),
     Update(String),
     /// 新しいバージョンは無い。いまのバージョンの番号
     Newest(String),

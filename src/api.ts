@@ -70,7 +70,7 @@ export type SendProblem =
   | { why: "cannot_open"; files: string[] }
   | { why: "failed"; project: string; detail: Text };
 
-export type Trouble = { kind: "show" | "prepare" | "cuts" | "export" | "project"; detail: Text } | { kind: "update" | "newest"; detail: string } | { kind: "empty" } | { kind: "send"; detail: SendProblem };
+export type Trouble = { kind: "show" | "prepare" | "cuts" | "export" | "audio" | "project"; detail: Text } | { kind: "update" | "newest"; detail: string } | { kind: "empty" } | { kind: "send"; detail: SendProblem };
 
 export type View = {
   rev: number;
