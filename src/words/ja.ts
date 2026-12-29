@@ -294,9 +294,20 @@ export const ja = {
     audio: "DaVinciで音声を確認してください",
     export: "書き出せませんでした",
     update: "更新できませんでした",
-    updateReadOnly: "読み取り専用の場所では更新できません",
-    updateCopy: "作業を保存してmatchbackを終了してください。Finderの「アプリケーション」にmatchbackがなければ、そこにmatchback.appをコピーします。",
-    updateReopen: "ディスクイメージ（dmg）を開いている場合は取り出し、「アプリケーション」からmatchbackを開いて「更新を確認…」を選んでください。",
+    updateLocation: {
+      copy: {
+        title: "matchbackを「アプリケーション」に移してください",
+        body: "作業を保存してmatchbackを終了し、Finderでmatchbackのアイコンを「アプリケーション」にドラッグしてください。移した先から開き直すと更新できます。",
+      },
+      open: {
+        title: "「アプリケーション」からmatchbackを開いてください",
+        body: "すでに「アプリケーション」にmatchbackがあります。作業を保存して今のmatchbackを終了し、そちらを開いて「更新を確認…」を選んでください。",
+      },
+      manual: {
+        title: "この場所では更新できません",
+        body: "配布ページから最新のdmgをダウンロードしてください。作業を保存してmatchbackを終了し、書き込みのできる場所にインストールしてください。",
+      },
+    },
     updateMac: "ディスクイメージから開いている場合は、matchbackを終了し、「アプリケーション」にコピーしてから開き直してください。手動で更新するには、配布ページから最新のdmgをダウンロードしてください。",
     download: "配布ページを開く",
     updateBody: (s: string) => `時間をおいて、もう一度お試しください。いまのバージョンは、このまま使えます。（${s}）`,

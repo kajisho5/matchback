@@ -156,7 +156,7 @@ class Shop(BaseHTTPRequestHandler):
         pass
 
 
-def check_disk_image():
+def check_disk_image(advice):
     """読み取り専用のディスクイメージで、確認だけ行いダウンロード前に止まるか。"""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -171,21 +171,21 @@ def check_disk_image():
             exe = mount / "matchback.app/Contents/MacOS/matchback"
             assert os.statvfs(exe).f_flag & os.ST_RDONLY
             log = data_dir() / "matchback.log"
-            app = subprocess.Popen([exe], env=os.environ | {"MATCHBACK_UPDATE_NOW": "1"})
+            app = subprocess.Popen([exe, "-AppleLanguages", "(ja)"], env=os.environ | {"MATCHBACK_UPDATE_NOW": "1"})
             try:
                 wait("更新の確認が届くまで", lambda: bool(asked), 60)
                 matched.set()
                 wait("読み取り専用の案内が出るまで", lambda: log.exists() and
-                     "update: read-only app volume, skipping download" in log.read_text(encoding="utf-8"), 60)
+                     f"update: read-only app volume, advice={advice}" in log.read_text(encoding="utf-8"), 60)
                 time.sleep(2)
-                picture(SHOTS / "2_読み取り専用.png")
+                picture(SHOTS / f"2_読み取り専用_{advice}.png")
                 assert app.poll() is None, "アプリが終了しました"
                 assert asked == ["/latest.json"], f"読み取り専用で更新ファイルを要求しました：{asked}"
                 assert not (data_dir() / "reopen.json").exists()
-                print("読み取り専用のdmgでは確認のみ", asked, flush=True)
+                print("読み取り専用のdmgでは確認のみ", advice, asked, flush=True)
             finally:
                 print("起動場所", exe, "聞かれた物", asked, "終了コード", app.poll(), flush=True)
-                keep_log(SHOTS / "2_log.txt")
+                keep_log(SHOTS / f"2_log_{advice}.txt")
                 app.terminate()
                 app.wait(timeout=15)
                 matched.clear()
@@ -197,20 +197,21 @@ def check_disk_image():
 shutil.rmtree(data_dir(), ignore_errors=True)
 if MAC:
     shutil.rmtree(HOME, ignore_errors=True)
-    subprocess.run(["ditto", str(OLD), str(HOME)], check=True)
 else:
     setup(OLD, "ja", True)
     time.sleep(3)
-before = installed()
-print("はじめ", before, flush=True)
-assert before and before != VERSION, "古いアプリが入っていないか、バージョンが新しい物と同じです"
 # 最後の画面の「実行する」で開いた分は、いったん閉じる
 close()
 
 # インストーラーが開いた分の問い合わせは数えず、試験する起動だけを受け付ける
 threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", PORT), Shop).serve_forever, daemon=True).start()
 if MAC:
-    check_disk_image()
+    check_disk_image("Copy")
+    subprocess.run(["ditto", str(OLD), str(HOME)], check=True)
+    check_disk_image("Open")
+before = installed()
+print("はじめ", before, flush=True)
+assert before and before != VERSION, "古いアプリが入っていないか、バージョンが新しい物と同じです"
 subprocess.Popen([str(EXE), str(MEDIA / w.SHOW), str(MEDIA / "カメラ素材")], env=os.environ | {"MATCHBACK_UPDATE_NOW": "1"})
 wait("古いアプリが合わせ終わるまで", lambda: NAMES <= answers().keys(), 600)
 first = running()
