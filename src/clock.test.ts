@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Clock, typed } from "./clock";
+import { Clock, offset, typed } from "./clock";
 import { en } from "./words/en";
 import { ja } from "./words/ja";
 
@@ -16,6 +16,22 @@ describe("タイムコード", () => {
     expect(df.frame("14:03:20;12")).toBe(3032976);
   });
 
+  it("欠番を直前の分のフレームとして受け付けない", () => {
+    expect(df.frame("14:04:00;00")).toBeNull();
+    expect(df.frame("14:04:00;03")).toBeNull();
+    expect(df.frame("14:04:00;04")).toBe(df.frame("14:03:59;59")! + 1);
+    expect(df.frame("14:10:00;00")).not.toBeNull();
+    const c = new Clock({ num: 30000, den: 1001 }, true);
+    expect(c.frame("14:04:00;01")).toBeNull();
+    expect(c.frame("14:04:00;02")).not.toBeNull();
+  });
+
+  it("オフセットは整数だけを読む", () => {
+    for (const s of ["1.5", "10:00", "-3x", "1e3", "", "9007199254740992"]) expect(offset(s)).toBeNull();
+    expect(offset(" －１２３ ")).toBe(-123);
+    expect(offset("+45")).toBe(45);
+  });
+
   it("24fpsには、ドロップフレームが無い", () => {
     expect(new Clock({ num: 24000, den: 1001 }, true).tc(24)).toBe("00:00:01:00");
   });
@@ -29,8 +45,8 @@ describe("タイムコード", () => {
   });
 
   it("日付をまたぐ収録では、近いほうの日と読む", () => {
-    const late = df.frame("23:59:00;00")!;
-    expect(typed(df, late, "23:59:10;00")).toBe(600);
+    const late = df.frame("23:59:01;00")!;
+    expect(typed(df, late, "23:59:11;00")).toBe(600);
     expect(typed(df, late, "00:00:00;00")).toBe(df.day - late);
     expect(typed(df, late, "あ")).toBeNull();
   });

@@ -58,7 +58,7 @@ pub struct Slip {
     pub seen: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Plan {
     pub angles: BTreeMap<u32, Angle>,
     /// PGMの角度の番号
@@ -189,7 +189,7 @@ pub fn build(show: &Show, found: &[&Found]) -> Plan {
     plan.media.extend(show.program.iter().map(|p| (p.media.path.clone(), p.media.clone())));
     for (i, s) in show.shots.iter().enumerate() {
         let next = show.shots.get(i + 1);
-        plan.cuts.push(Cut {
+        let cut = Cut {
             start: if i > 0 { s.start + s.mix / 2 } else { 0 },
             end: next.map_or(show.total, |n| n.start + n.mix / 2),
             angle: match s.source {
@@ -200,12 +200,43 @@ pub fn build(show: &Show, found: &[&Found]) -> Plan {
             },
             mix: s.mix,
             mix_at: s.start,
-        });
+        };
+        plan.push_cut(cut);
     }
     plan
 }
 
 impl Plan {
+    /// 選んだカメラの映像が欠ける区間だけPGMに切り替える。元のカットの境目は残す。
+    fn push_cut(&mut self, mut cut: Cut) {
+        let Some(cam) = cut.angle.filter(|&c| c != self.program) else {
+            self.cuts.push(cut);
+            return;
+        };
+        let pieces = &self.angles[&cam].pieces;
+        let first = pieces.partition_point(|p| p.end <= cut.start);
+        let mut at = cut.start;
+        let mut gaps = Vec::new();
+        for p in &pieces[first..] {
+            if p.start >= cut.end { break }
+            if at < p.start { gaps.push((at, p.start)) }
+            at = at.max(p.end);
+        }
+        if at < cut.end { gaps.push((at, cut.end)) }
+        for (a, b) in gaps {
+            if cut.start < a {
+                self.cuts.push(Cut { end: a, ..cut.clone() });
+            }
+            // 欠けた区間の境目で、存在しない映像とミックスしない。
+            self.cuts.push(Cut { start: a, end: b, angle: Some(self.program), mix: 0, mix_at: a });
+            (cut.start, cut.mix, cut.mix_at) = (b, 0, b);
+        }
+        if cut.start < cut.end {
+            self.cuts.push(cut);
+        }
+    }
+
+
     /// 本番の k フレーム目に、その角度で映るもの
     pub fn at(&self, angle: u32, k: i64) -> Option<&Piece> {
         let p = &self.angles.get(&angle)?.pieces;

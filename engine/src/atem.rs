@@ -53,7 +53,8 @@ pub fn find(given: &Path) -> Result<PathBuf> {
         v.sort();
         v
     };
-    if given.is_file() && given.extension().is_some_and(|x| x.eq_ignore_ascii_case("drp")) {
+    // 指定された記録が消えても、同じ場所の別の記録を代わりに開かない。
+    if !given.is_dir() && given.extension().is_some_and(|x| x.eq_ignore_ascii_case("drp")) {
         return Ok(given.to_path_buf());
     }
     let dir = if given.is_file() { given.parent().unwrap_or(given) } else { given };
@@ -183,7 +184,7 @@ pub fn load(given: &Path) -> Result<Show> {
                 let d = r.at + origin - t;
                 r.at - (d + clock.day() / 2).rem_euclid(clock.day()) + clock.day() / 2
             });
-            if !files.iter().any(|(g, ..)| g == f) {
+            if !files.iter().any(|(g, cam, _, n)| g == f && *cam == i as u32 && *n == r.session) {
                 files.push((f.to_string(), i as u32, at, r.session));
             }
         }
@@ -239,11 +240,17 @@ pub fn load(given: &Path) -> Result<Show> {
     let mut cameras: BTreeMap<u32, Camera> = BTreeMap::new();
     let many = spans.len() > 1;
     let mut gone = Vec::new();
+    let mut used = BTreeMap::new();
     for (f, cam, at, session) in &files {
         let Some(p) = real_file(&root, f, many.then_some(session + 1)) else {
             gone.push(Path::new(f).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
             continue;
         };
+        // 後続の録画が欠けているときに、前の録画を使い回さない。
+        if used.insert(p.clone(), *session).is_some_and(|old| old != *session) {
+            gone.push(f.clone());
+            continue;
+        }
         match probe(&p) {
             Ok(media) => cameras.entry(*cam).or_default().iso.push(Part { media, start: *at }),
             Err(_) => gone.push(p.file_name().unwrap_or_default().to_string_lossy().into_owned()),
@@ -256,9 +263,8 @@ pub fn load(given: &Path) -> Result<Show> {
     if cameras.is_empty() {
         return Err(Trouble::Say(text!("各カメラのISO収録（Video ISO Files）が見つかりません。ISO収録をオンにして録ったフォルダを入れてください。", "The camera ISO files (Video ISO Files) can't be found. Drop a folder recorded with ISO recording turned on.")));
     }
-    // 実際のファイルのフレームレートを正とする
-    let rate = cameras.values().flat_map(|c| &c.iso).next().unwrap().media.rate;
-    if rate != clock.rate {
+    // 分割されたファイルも含め、全カメラで同じフレーム数として扱えることを確かめる
+    if let Some(rate) = cameras.values().flat_map(|c| &c.iso).map(|p| p.media.rate).find(|&r| r != clock.rate) {
         let (a, b) = (clock.rate.label(), rate.label());
         return Err(Trouble::Say(text!("スイッチング情報は{a}、映像は{b}で、フレームレートが一致しません。", "The frame rates don't match: {a} in the switching data, {b} in the video.")));
     }
@@ -268,17 +274,21 @@ pub fn load(given: &Path) -> Result<Show> {
         c.wav = c.iso.iter().filter_map(|p| Some((sound_beside(&root, &p.media.path)?, p.start))).collect();
     }
 
-    let any: Vec<Part> = cameras.values().max_by_key(|c| c.iso.len()).unwrap().iso.clone();
-    let program = program_files(&root, &any, &clock, origin);
+    let any = &cameras.values().max_by_key(|c| c.iso.len()).unwrap().iso;
+    let program = program_files(&drp, any, &clock, origin, &used)?;
     if program.is_empty() {
         notes.push(text!("PGM収録が見つかりません。音声は入りません。", "The PGM recording can't be found. There will be no audio."));
+    }
+
+    if !program.is_empty() && program.iter().any(|p| p.media.channels() == 0) {
+        notes.push(text!("PGM収録に音声のないファイルがあります。", "Some files in the PGM recording have no audio."));
     }
 
     // 4. カットの一覧
     let mut shots: Vec<Shot> = Vec::new();
     let mut total = 0;
     for (n, (a, b)) in spans.iter().enumerate() {
-        let last = cameras.values().flat_map(|c| &c.iso).filter(|p| p.start >= *a - 2 && spans.get(n + 1).is_none_or(|s| p.start < s.0)).map(Part::end).max().unwrap_or(*a);
+        let last = cameras.values().flat_map(|c| &c.iso).chain(&program).filter(|p| p.start >= *a - 2 && spans.get(n + 1).is_none_or(|s| p.start < s.0)).map(Part::end).max().unwrap_or(*a);
         let end = b.filter(|b| *b > *a).map_or(last, |b| b.min(last));
         if end <= *a {
             continue;
@@ -308,7 +318,7 @@ pub fn load(given: &Path) -> Result<Show> {
         }
     }
     let name = drp.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    Ok(Show { root, name, clock, origin, total, cameras, program, shots, notes })
+    Ok(Show { drp: Some(drp), root, name, clock, origin, total, cameras, program, shots, notes })
 }
 
 /// 記録に書かれた名前から、本物のファイルを探す。録り直しがあると、1本目の名前の後ろに「 01」が付く。
@@ -317,15 +327,15 @@ fn real_file(root: &Path, name: &str, session: Option<usize>) -> Option<PathBuf>
     if !p.starts_with(root) || name.contains("..") {
         return None;
     }
-    if p.is_file() {
-        return Some(p);
-    }
     let (stem, ext) = (p.file_stem()?.to_string_lossy().into_owned(), p.extension()?.to_string_lossy().into_owned());
     let mut tries = vec![];
     if let Some(n) = session {
         tries.push(p.with_file_name(format!("{stem} {n:02}.{ext}")));
     }
-    tries.push(p.with_file_name(format!("{stem} 01.{ext}")));
+    tries.push(p.clone());
+    if session.is_none() {
+        tries.push(p.with_file_name(format!("{stem} 01.{ext}")));
+    }
     tries.push(p.with_extension("mov"));
     // フォルダごと移したときに、中の階層が変わっていても拾う
     tries.push(root.join(p.file_name()?));
@@ -338,35 +348,64 @@ fn sound_beside(root: &Path, video: &Path) -> Option<PathBuf> {
     ["wav", "WAV"].iter().map(|x| root.join("Audio Source Files").join(format!("{stem}.{x}"))).find(|p| p.is_file())
 }
 
+/// 収録名そのもの、または末尾に分割番号が付いたもの。番号は1から数える。
+fn segment(name: &str, stem: &str) -> Option<usize> {
+    let tail = stem.strip_prefix(name)?.trim_start_matches([' ', '_', '-']);
+    if stem == name {
+        Some(0)
+    } else {
+        tail.parse::<usize>().ok()?.checked_sub(1)
+    }
+}
+
 /// PGMの映像。カメラごとの映像と同じ分かれ方をしている。
-fn program_files(root: &Path, like: &[Part], clock: &Clock, origin: i64) -> Vec<Part> {
+fn program_files(drp: &Path, like: &[Part], clock: &Clock, origin: i64, iso: &BTreeMap<PathBuf, usize>) -> Result<Vec<Part>> {
+    let root = drp.parent().unwrap_or(Path::new("."));
+    let name = drp.file_stem().unwrap_or_default().to_string_lossy().to_lowercase();
+    let number = |m: &Media| segment(&name, &m.path.file_stem()?.to_string_lossy().to_lowercase());
+    let by_tc = |m: &Media| {
+        let at = (clock.frame(m.tc.as_deref()?)? - origin).rem_euclid(clock.day());
+        like.iter().position(|p| (p.start - at).abs() <= 2)
+    };
     let mut found: Vec<Media> = std::fs::read_dir(root)
-        .into_iter()
-        .flatten()
-        .flatten()
+        .into_iter().flatten().flatten()
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("mp4") || x.eq_ignore_ascii_case("mov")) && !hidden(p))
+        .filter(|p| !iso.contains_key(p))
         .filter_map(|p| probe(&p).ok())
         .filter(|m| m.rate == clock.rate)
         .collect();
+    // 収録名の一致する組があれば、確認用の動画などは並び順の計算にも入れない。
+    let named = found.iter().any(|m| number(m).is_some());
+    if named {
+        found.retain(|m| number(m).is_some());
+    }
     found.sort_by(|a, b| a.path.cmp(&b.path));
-    let mut out: Vec<Part> = Vec::new();
-    for (i, media) in found.into_iter().enumerate() {
-        // 時刻が書いてあればそれを使い、無ければ並び順でカメラの映像に合わせる
-        let by_tc = media.tc.as_deref().and_then(|t| clock.frame(t)).map(|t| (t - origin).rem_euclid(clock.day()));
-        let start = match by_tc {
-            Some(t) if like.iter().any(|p| (p.start - t).abs() <= 2) => like.iter().find(|p| (p.start - t).abs() <= 2).unwrap().start,
-            _ => match like.get(i) {
-                Some(p) => p.start,
-                None => continue,
-            },
-        };
-        if !out.iter().any(|p| p.start == start) {
-            out.push(Part { media, start });
+    let ambiguous = || Trouble::Say(text!("PGM収録を特定できません。収録フォルダの直下には、PGM収録とその分割ファイルだけを置いてください。", "The PGM recording is ambiguous. Keep only the PGM recording and its segments at the top of the recording folder."));
+    let extra = found.len() > like.len();
+    let mut groups = vec![Vec::new(); like.len()];
+    // タイムコード、次に分割番号を使う。名前を変えた収録は、本数が合えば従来通り並び順も使う。
+    for (j, media) in found.into_iter().enumerate() {
+        let tc = by_tc(&media);
+        let n = number(&media);
+        let Some(i) = tc.or(n).or_else(|| (!extra).then_some(j)) else { continue };
+        let Some(part) = like.get(i) else { continue };
+        let rank = (tc.is_some(), n == Some(i), std::cmp::Reverse(media.frames.abs_diff(part.media.frames)));
+        groups[i].push((rank, media));
+    }
+    let mut out = Vec::new();
+    for (mut candidates, part) in groups.into_iter().zip(like) {
+        candidates.sort_by_key(|(rank, _)| *rank);
+        if let Some((rank, media)) = candidates.pop() {
+            if candidates.last().is_some_and(|(other, _)| *other == rank) {
+                return Err(ambiguous());
+            }
+            out.push(Part { media, start: part.start });
+        } else if extra && !named {
+            return Err(ambiguous());
         }
     }
-    out.sort_by_key(|p| p.start);
-    out
+    Ok(out)
 }
 
 #[cfg(test)]

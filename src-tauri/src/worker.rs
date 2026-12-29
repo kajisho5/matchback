@@ -90,6 +90,11 @@ pub fn work(app: Arc<Shared>, generation: u64, show: Arc<Show>, stop: Stop) {
                         return;
                     }
                     d.job = None;
+                    // 確認中に素材をつなぎ直したり、位置やカメラを変えたりしたら前の答えは使わない。
+                    let current = d.file(id).filter(|f| f.state == State::Done).and_then(|f| f.place(show.fps()));
+                    if current.is_none_or(|p| p.media != media || p.camera != Some(cam) || p.lag != lag) {
+                        return;
+                    }
                     match hits {
                         Ok(hits) => {
                             // 近くで絵がぴったり合えば、そこに吸い付ける

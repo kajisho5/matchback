@@ -44,9 +44,17 @@ export class Clock {
     if (parts.length !== 4 || parts.some((p) => !/^\d{1,2}$/.test(p))) return null;
     const [h, m, s, f] = parts.map(Number);
     if (h > 23 || m > 59 || s > 59 || f >= this.base) return null;
+    if (s === 0 && m % 10 !== 0 && f < this.skip) return null;
     const t = h * 60 + m;
     return (t * 60 + s) * this.base + f - this.skip * (t - Math.floor(t / 10));
   }
+}
+
+/** 符号付きの整数だけを受け付ける。小数や時刻の途中までをフレーム数にしない */
+export function offset(text: string): number | null {
+  const raw = text.normalize("NFKC").trim().replace("−", "-");
+  const value = Number(raw);
+  return /^[+-]?\d+$/.test(raw) && Number.isSafeInteger(value) ? value : null;
 }
 
 /** 打ち込まれた時刻が、本番の頭（origin）から何フレーム目か。日付をまたぐ収録では、近いほうの日と読む */

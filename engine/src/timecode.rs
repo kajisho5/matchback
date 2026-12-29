@@ -84,8 +84,12 @@ impl Clock {
         if it.next().is_some() || m > 59 || s > 59 || h < 0 || m < 0 || s < 0 || f < 0 {
             return None;
         }
-        let t = h * 60 + m;
-        Some((t * 60 + s) * self.rate.base() + f - self.skip() * (t - t / 10))
+        if f >= self.rate.base() || (s == 0 && m % 10 != 0 && f < self.skip()) {
+            return None;
+        }
+        let t = h.checked_mul(60)?.checked_add(m)?;
+        let frames = t.checked_mul(60)?.checked_add(s)?.checked_mul(self.rate.base())?;
+        Some(frames.checked_add(f)? - self.skip() * (t - t / 10))
     }
 
     pub fn tc(self, n: i64) -> String {
@@ -152,6 +156,9 @@ mod tests {
         for tc in ["14:03:20;12", "00:01:00;04", "00:10:00;00", "23:59:59;59", "00:00:59;59"] {
             assert_eq!(c.tc(c.frame(tc).unwrap()), tc);
         }
+        assert_eq!(c.frame("14:04:00;00"), None);
+        assert_eq!(c.frame("14:04:00;03"), None);
+        assert_eq!(c.frame("14:04:01;60"), None);
         assert_eq!(c.frame("00:01:00;04").unwrap(), c.frame("00:00:59;59").unwrap() + 1);
         assert_eq!(c.frame("01:00:00;00").unwrap(), 215784);
         let c = Clock::new(Rate { num: 30000, den: 1001 }, true);

@@ -115,7 +115,9 @@ fn safe(s: &str) -> String {
 
 /// ファイルの場所をURLにする。日本語や空白は %xx に直す
 pub fn url(path: &std::path::Path, head: &str, colon: &str) -> String {
-    let p = path.to_string_lossy().replace('\\', "/");
+    let p = path.to_string_lossy();
+    // Macではバックスラッシュもファイル名の一部。
+    let p = if cfg!(windows) || p.starts_with("\\\\") || p.as_bytes().get(1) == Some(&b':') { p.replace('\\', "/") } else { p.into_owned() };
     // Windowsの長いパスの前置き（//?/）は、編集ソフトが読めないので外す
     let p = p.strip_prefix("//?/UNC/").map(|x| format!("//{x}")).unwrap_or_else(|| p.strip_prefix("//?/").unwrap_or(&p).to_string());
     let enc = |s: &str| -> String {
@@ -145,6 +147,8 @@ mod tests {
 
     #[test]
     fn 場所の書き方() {
+        #[cfg(unix)]
+        assert_eq!(url(Path::new(r"/Volumes/a\b/file.mov"), "file://", ":"), "file:///Volumes/a%5Cb/file.mov");
         assert_eq!(url(Path::new("/Volumes/SSD A/カメラ1/C#1.MP4"), "file://", ":"), "file:///Volumes/SSD%20A/%E3%82%AB%E3%83%A1%E3%83%A91/C%231.MP4");
         assert_eq!(url(Path::new("C:\\素材\\a.mov"), "file://", ":"), "file:///C:/%E7%B4%A0%E6%9D%90/a.mov");
         assert_eq!(url(Path::new("\\\\?\\C:\\a.mov"), "file://localhost", "%3a"), "file://localhost/C%3a/a.mov");

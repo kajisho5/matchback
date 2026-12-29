@@ -272,11 +272,18 @@ impl Desk {
         let now = std::mem::take(&mut self.files);
         self.files = to
             .into_iter()
-            .map(|f| match now.iter().find(|n| n.id == f.id) {
+            .map(|f| match now.iter().find(|n| n.id == f.id && n.path == f.path) {
+                // 取り消す対象は編集だけ。差し替え前の素材や古い同期結果を復活させない。
+                Some(n) if n.media.as_ref().and_then(|m| m.stamp) != f.media.as_ref().and_then(|m| m.stamp)
+                    => File { used: f.used, ..n.clone() },
+                Some(n) if n.state == State::Gone => File { state: State::Gone, ..f },
+                Some(n) if f.state == State::Gone => File { used: f.used, ..n.clone() },
                 // まだ合わせていなかった素材が、いまは合っているなら、その答えは残す
                 Some(n) if matches!(f.state, State::Reading | State::Waiting | State::Working) => File { shift: f.shift, used: f.used, ..n.clone() },
                 Some(_) => f,
-                None if matches!(f.state, State::Reading | State::Working) => File { state: State::Waiting, ..f },
+                // 削除・再リンクの取り消しで戻ったファイルは、再確認の後に使う。
+                None if f.state == State::Done && f.media.is_some() => File { state: State::Gone, ..f },
+                None if matches!(f.state, State::Reading | State::Waiting | State::Working) => File { state: State::Waiting, media: None, ..f },
                 None => f,
             })
             .collect();
@@ -483,6 +490,12 @@ impl Shared {
         self.bell.notify_all();
         r
     }
+    /// 更新中は再起動後に残らない編集を受け付けない。進捗や裏の仕事の通知は続ける。
+    pub fn edit(&self, f: impl FnOnce(&mut Desk)) {
+        self.change(|d| {
+            if !d.update.installing { f(d) }
+        });
+    }
     /// 答えが出るまで、変わるたびに見直しながら待つ
     pub fn wait<R>(&self, mut f: impl FnMut(&mut Desk) -> Option<R>) -> R {
         let mut d = self.look();
@@ -509,6 +522,17 @@ mod tests {
     fn nudge(d: &mut Desk, id: u32, by: i64) {
         d.mark("nudge", id);
         d.file_mut(id).unwrap().shift += by;
+    }
+
+    #[test]
+    fn 更新が終わるまで編集を受け付けない() {
+        let app = Shared::new();
+        app.change(|d| { *d = desk(); d.update.installing = true; });
+        app.edit(|d| nudge(d, 1, 2));
+        assert_eq!(app.look().file(1).unwrap().shift, 0);
+        app.change(|d| d.update.installing = false);
+        app.edit(|d| nudge(d, 1, 2));
+        assert_eq!(app.look().file(1).unwrap().shift, 2);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Pair, Sel, Shot, View } from "../api";
 import { api, frameUrl } from "../api";
-import { Clock, fpsOf } from "../clock";
+import { offset, Clock, fpsOf } from "../clock";
 import { IconButton } from "../icons";
 import { Playback } from "../playback";
 import { t } from "../words";
@@ -250,9 +250,10 @@ export function Monitor({ view, sel, k, seek, jump, halt, cut, cue, pair, setPai
               label={say.offset}
               hint={say.offsetHint}
               put={(s) => {
-                const n = s.normalize("NFKC").replace("−", "-").match(/^\s*([+-]?\d+)/);
-                if (n) api.nudge(move.id, Number(n[1]) - move.shift);
-                return n !== null;
+                const n = offset(s);
+                if (n === null || !Number.isSafeInteger(n - move.shift)) return false;
+                api.nudge(move.id, n - move.shift);
+                return true;
               }}
             />
           ) : (

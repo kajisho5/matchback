@@ -66,7 +66,7 @@ impl Ctx {
 
 fn note(data: &Path, d: &Desk) {
     if let Some(s) = &d.show {
-        Recents(data.join("recent.json")).note(Recent { root: s.root.clone(), name: s.name.clone(), project: d.project.clone(), files: d.files.iter().map(|f| f.path.clone()).collect(), at: keep::now() });
+        Recents(data.join("recent.json")).note(Recent { root: s.recording().to_path_buf(), name: s.name.clone(), project: d.project.clone(), files: d.files.iter().map(|f| f.path.clone()).collect(), at: keep::now() });
     }
 }
 
@@ -144,7 +144,7 @@ fn answer(c: Here, go: bool) {
 /// 中（1つ下まで）にスイッチング情報があるか
 fn has_record(p: &Path) -> bool {
     let drp = |d: &Path| std::fs::read_dir(d).into_iter().flatten().flatten().any(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("drp")) && !atem::hidden(&e.path()));
-    if p.is_file() {
+    if !p.is_dir() {
         return p.extension().is_some_and(|x| x.eq_ignore_ascii_case("drp"));
     }
     drp(p) || std::fs::read_dir(p).into_iter().flatten().flatten().any(|e| e.path().is_dir() && drp(&e.path()))
@@ -154,12 +154,14 @@ fn has_record(p: &Path) -> bool {
 fn take_in(c: &Ctx, all: Bring, sure: bool) {
     let (app, data) = (c.app.clone(), c.data.clone());
     std::thread::spawn(move || {
+        if app.look().update.installing { return }
         let ask = all.clone();
         let Bring { program, mut paths } = all;
         let file = paths.iter().find(|p| project::is(p)).cloned();
         let mut record = program.clone().or_else(|| paths.iter().find(|p| has_record(p)).cloned());
         // 別の物に替わると、保存していない変更や、DaVinciへの送信が消える
-        let swap = |d: &Desk| file.is_some() || record.as_ref().is_some_and(|p| d.show.as_ref().is_some_and(|s| !s.root.starts_with(p) && !p.starts_with(&s.root)));
+        let selected = record.as_ref().and_then(|p| if program.is_some() { Some(p.clone()) } else { atem::find(p).ok() });
+        let swap = |d: &Desk| file.is_some() || selected.as_ref().is_some_and(|p| d.show.as_ref().is_some_and(|s| s.recording() != p));
         if !sure && app.change(|d| (swap(d) && (d.dirty() || d.sending.is_some())).then(|| d.ask = Some(ask)).is_some()) {
             return;
         }
@@ -173,6 +175,7 @@ fn take_in(c: &Ctx, all: Bring, sure: bool) {
             let videos = folder::all(&paths);
             if record.is_none() && !videos.is_empty() {
                 return app.change(|d| {
+                    if d.update.installing { return }
                     d.held.extend(videos);
                     d.held.sort();
                     d.held.dedup();
@@ -181,7 +184,7 @@ fn take_in(c: &Ctx, all: Bring, sure: bool) {
             record = record.or(paths.first().cloned());
         }
         if let Some(p) = record {
-            if app.change(|d| std::mem::replace(&mut d.opening, true)) {
+            if app.change(|d| d.update.installing || std::mem::replace(&mut d.opening, true)) {
                 return;
             }
             let got = if program.is_some() { pgm::load(&p) } else { atem::load(&p) };
@@ -213,7 +216,7 @@ fn take_in(c: &Ctx, all: Bring, sure: bool) {
 
 /// プロジェクトファイルを開く
 fn open_project(app: &Arc<Shared>, data: &Path, path: &Path) {
-    if app.change(|d| std::mem::replace(&mut d.opening, true)) {
+    if app.change(|d| d.update.installing || std::mem::replace(&mut d.opening, true)) {
         return;
     }
     let got = project::load(path);
@@ -245,7 +248,7 @@ fn open_project(app: &Arc<Shared>, data: &Path, path: &Path) {
 
 /// 本番を机に載せて、合わせる係を働かせ始める
 fn open(d: &mut Desk, app: &Arc<Shared>, show: Show, data: &Path) {
-    let same = d.show.as_ref().is_some_and(|s| s.root == show.root && s.name == show.name);
+    let same = d.show.as_ref().is_some_and(|s| s.recording() == show.recording());
     if same {
         return;
     }
@@ -270,7 +273,7 @@ fn add(app: &Arc<Shared>, paths: &[PathBuf]) -> bool {
     let found = folder::videos(paths, &show);
     let any = !found.is_empty();
     let new: Vec<(u32, PathBuf)> = app.change(|d| {
-        if d.generation != generation {
+        if d.update.installing || d.generation != generation {
             return vec![];
         }
         let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
@@ -348,7 +351,7 @@ fn roll_call(app: &Arc<Shared>) {
 
 #[tauri::command]
 fn remove(c: Here, id: u32) {
-    c.app.change(|d| {
+    c.app.edit(|d| {
         // 合わせている最中の素材なら、その仕事は次の区切りで捨てる
         d.mark("remove", id);
         d.files.retain(|f| f.id != id);
@@ -360,16 +363,25 @@ fn remove(c: Here, id: u32) {
 /// 見つからなくなった素材の場所を選び直す
 #[tauri::command]
 fn relocate(c: Here, id: u32, path: PathBuf) {
-    let app = c.app.clone();
+    let (app, data) = (c.app.clone(), c.data.clone());
+    let Some(old) = app.look().file(id).map(|f| f.path.clone()) else { return };
     std::thread::spawn(move || {
+        let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+        let target = real(&path);
         let got = media::probe(&path);
-        app.change(|d| {
+        app.edit(|d| {
+            if d.file(id).is_none_or(|f| f.path != old) { return }
+            if d.files.iter().any(|f| f.id != id && real(&f.path) == target) {
+                d.trouble = Some(Trouble::Project(text!("この素材はすでに追加されています。別のファイルを選んでください。", "This clip is already in the list. Choose another file.")));
+                return;
+            }
             d.mark("relocate", id);
             if let Some(f) = d.file_mut(id) {
                 f.reconnect(path, got);
                 d.pictures += 1;
             }
             d.rebuild();
+            note(&data, d);
         });
     });
 }
@@ -378,7 +390,7 @@ fn relocate(c: Here, id: u32, path: PathBuf) {
 
 #[tauri::command]
 fn pause(c: Here) {
-    c.app.change(|d| {
+    c.app.edit(|d| {
         d.paused = true;
         d.stop.stop();
     });
@@ -386,7 +398,7 @@ fn pause(c: Here) {
 
 #[tauri::command]
 fn resume(c: Here) {
-    c.app.change(|d| {
+    c.app.edit(|d| {
         d.paused = false;
         d.stop.again();
     });
@@ -395,7 +407,7 @@ fn resume(c: Here) {
 /// もう一度最初から合わせる
 #[tauri::command]
 fn retry(c: Here, id: u32) {
-    c.app.change(|d| {
+    c.app.edit(|d| {
         d.mark("retry", id);
         if let Some(f) = d.file_mut(id).filter(|f| f.media.is_some()) {
             (f.state, f.found, f.shift, f.check) = (State::Waiting, None, 0, false);
@@ -408,7 +420,7 @@ fn retry(c: Here, id: u32) {
 
 #[tauri::command]
 fn use_file(c: Here, id: u32, used: bool) {
-    c.app.change(|d| {
+    c.app.edit(|d| {
         d.mark("use", id);
         if let Some(f) = d.file_mut(id) {
             f.used = used;
@@ -420,7 +432,7 @@ fn use_file(c: Here, id: u32, used: bool) {
 /// カメラを人が選ぶ。そのカメラの映像と、いまの位置の近くで合うかを確かめ直す
 #[tauri::command]
 fn set_camera(c: Here, id: u32, camera: u32) {
-    c.app.change(|d| {
+    c.app.edit(|d| {
         d.mark("camera", id);
         let bare = d.show.as_ref().is_some_and(|s| s.bare());
         if let Some(f) = d.file_mut(id) {
@@ -443,7 +455,7 @@ fn set_camera(c: Here, id: u32, camera: u32) {
 /// 元素材を、本番のフレームで by だけ後ろへ動かす
 #[tauri::command]
 fn nudge(c: Here, id: u32, by: i64) {
-    c.app.change(|d| {
+    c.app.edit(|d| {
         d.mark("nudge", id);
         if let Some(f) = d.file_mut(id).filter(|f| f.found.is_some()) {
             f.shift += by;
@@ -455,7 +467,7 @@ fn nudge(c: Here, id: u32, by: i64) {
 /// 元素材の頭を、本番の at フレーム目に置く
 #[tauri::command]
 fn start_at(c: Here, id: u32, at: i64) {
-    c.app.change(|d| {
+    c.app.edit(|d| {
         let Some(show) = d.show.clone() else { return };
         d.mark("start", id);
         if let Some(f) = d.file_mut(id) {
@@ -470,7 +482,7 @@ fn start_at(c: Here, id: u32, at: i64) {
 /// 「この位置で決める」。決めたあと、近くで絵がぴったり合えばそこに吸い付ける
 #[tauri::command]
 fn decide(c: Here, id: u32) {
-    c.app.change(|d| {
+    c.app.edit(|d| {
         let Some(show) = d.show.clone() else { return };
         let Some(p) = d.file(id).and_then(|f| f.place(show.fps())).filter(|p| p.camera.is_some()) else { return };
         let slope = d.slope(p.camera.unwrap_or(0));
@@ -529,6 +541,7 @@ async fn write(c: Here<'_>, kind: String, path: PathBuf, en: bool, channel: Chan
 #[tauri::command]
 fn save(c: Here, path: Option<PathBuf>) -> bool {
     let done = c.app.change(|d| {
+        if d.update.installing { return false }
         let Some(to) = path.or(d.project.clone()) else { return false };
         match project::save(d, &to) {
             Ok(()) => {
@@ -548,12 +561,16 @@ fn save(c: Here, path: Option<PathBuf>) -> bool {
 /// 収録を閉じて、最初の画面に戻る
 #[tauri::command]
 fn close_show(c: Here) {
-    c.app.change(Desk::close);
+    c.app.edit(Desk::close);
 }
 
 #[tauri::command]
 fn step(c: Here, back: bool) {
-    c.app.change(|d| d.step(back));
+    c.app.edit(|d| {
+        d.step(back);
+        note(&c.data, d);
+    });
+    roll_call(&c.app);
 }
 
 /// 最近使った物の1行。place は、プロジェクトファイルか、収録のフォルダ
@@ -685,6 +702,7 @@ fn check_update(handle: AppHandle, c: Here) {
 
 #[tauri::command]
 fn quit(handle: AppHandle, c: Here) {
+    if c.app.look().update.installing { return }
     c.app.change(|d| d.stop.stop());
     handle.exit(0);
 }

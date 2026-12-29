@@ -41,13 +41,14 @@ export function App() {
 
   // どこに落としても受け取る。ISO収録か、元素材か、プロジェクトかは、中身で見分ける
   useEffect(() => {
+    if (view.update.installing) return;
     const off = getCurrentWebview().onDragDropEvent(({ payload }) => {
       setOver(payload.type === "enter" || payload.type === "over");
       // 最初の画面では、左がスイッチャーの収録、右が元素材。位置は、画面の拡大率を掛けた値で届く
       if (payload.type === "drop") api.put(payload.paths, payload.position.x / window.devicePixelRatio < window.innerWidth / 2);
     });
     return () => void off.then((f) => f());
-  }, []);
+  }, [view.update.installing]);
 
   const title = view.project?.path.replace(/^.*[\\/]/, "").replace(/\.matchback$/i, "") ?? show?.name ?? "matchback";
   /** 保存する。取りやめたか、書けなかったら false */
@@ -64,7 +65,11 @@ export function App() {
   };
 
   const go = { close: api.closeShow, quit: api.quit, update: api.installUpdate };
-  const leave = (to: Leave) => (view.sending || view.project?.dirty ? setLeaving(to) : go[to]());
+  const leave = (to: Leave) => {
+    if (view.update.installing) return;
+    if (view.sending || view.project?.dirty) setLeaving(to);
+    else go[to]();
+  };
   const latest = useRef(leave);
   latest.current = leave;
   useEffect(() => {
@@ -97,6 +102,7 @@ export function App() {
   return (
     <>
       {show ? <Bench key={show.generation} {...app} show={show} lanes={lanes} /> : <Empty {...app} />}
+      {view.update.installing && <Dialog close={() => {}} say={{ title: t.next.updating, body: <span className="flex items-center gap-2" data-says><Meter part={view.update.part} /></span>, buttons: [] }} />}
       {dialog === "settings" && <SettingsDialog close={() => setDialog(null)} />}
       {dialog === "about" && <AboutDialog close={() => setDialog(null)} />}
       {leaving && <LeaveDialog key={leaving} view={view} name={title} save={save} go={() => (setLeaving(null), go[leaving]())} cancel={() => setLeaving(null)} />}
@@ -120,7 +126,7 @@ function useRecents(view: View): [Recent[], () => void] {
       clearTimeout(later);
       window.removeEventListener("focus", load);
     };
-  }, [view.show?.generation, view.project?.path, view.files.length, load]);
+  }, [view.show?.generation, view.show?.pictures, view.project?.path, view.files.length, load]);
   return [all, load];
 }
 
@@ -429,7 +435,7 @@ function useKeys(on: Keys) {
       // Tabで動いている間だけ、選んでいる所に輪を出す
       if (e.key === "Tab") root.dataset.keys = "";
       const t = e.target as HTMLElement;
-      if (e.isComposing || e.ctrlKey || e.metaKey || t.matches("input:not([type=checkbox]), textarea, select")) return;
+      if (document.querySelector("dialog[open]") || e.isComposing || e.ctrlKey || e.metaKey || t.matches("input:not([type=checkbox]), textarea, select")) return;
       const k = now.current;
       const run: Record<string, () => void> = {
         Space: k.space,

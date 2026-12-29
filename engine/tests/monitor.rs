@@ -64,3 +64,37 @@ fn 左右のどちらが短くても長い方の末尾まで聞こえる() {
         }
     }
 }
+
+#[test]
+#[ignore = "素材の作成にlavfi付きのFFmpegが必要"]
+fn 同じ名前で録り直しても別の動画を本線にしない() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let dir = root.join("Video ISO Files");
+    std::fs::create_dir(&dir).unwrap();
+    let preview = root.join("A-preview.mov");
+    assert!(tools::ffmpeg().args(["-f", "lavfi", "-i", "color=size=64x64:rate=30:duration=1", "-c:v", "mpeg4", "-n"])
+        .arg(&preview).status().unwrap().success());
+    let mut rows = String::new();
+    for n in 1..=2 {
+        let tc = format!("01:00:0{}:00", n - 1);
+        std::fs::copy(&preview, dir.join(format!("Cam {n:02}.mov"))).unwrap();
+        assert!(tools::ffmpeg().arg("-i").arg(&preview)
+            .args(["-f", "lavfi", "-i", "sine=sample_rate=48000:duration=1", "-timecode", &tc, "-c:v", "copy", "-c:a", "pcm_s16le", "-n"])
+            .arg(root.join(format!("Show {n:02}.mov"))).status().unwrap().success());
+        let row = serde_json::json!({
+            "masterTimecode": tc, "videoMode":"1080p30", "recordingId": n.to_string(),
+            "sources": [{"type":"Video", "_index_":1, "file":"Video ISO Files/Cam.mov"}],
+            "mixEffectBlocks": [{"_index_":0, "source":1, "onAir":true}]
+        });
+        rows.push_str(&format!("{row}\n"));
+    }
+    std::fs::write(root.join("Show.drp"), rows).unwrap();
+    let show = engine::atem::load(root).unwrap();
+    assert_eq!(show.total, 60);
+    assert_eq!(show.cameras[&1].iso.len(), 2);
+    assert_eq!(show.program.len(), 2);
+    assert!(show.program.iter().all(|p| p.media.channels() == 1));
+    std::fs::copy(root.join("Show 01.mov"), root.join("Show.mov")).unwrap();
+    assert!(engine::atem::load(root).is_err());
+}

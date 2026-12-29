@@ -20,16 +20,16 @@ pub fn look(app: &Arc<Shared>, desk: PathBuf) {
 
 pub fn send(app: &Arc<Shared>, to: To, expect: Option<String>, en: bool, desk: PathBuf) {
     let start = app.change(|d| {
-        if d.sending.is_some() {
+        if d.sending.is_some() || d.update.installing {
             return None;
         }
         let (show, plan) = (d.show.clone()?, d.plan.clone()?);
         d.sending = Some(resolve::Step::Asking);
         d.send_stop = Stop::default();
         (d.trouble, d.sent) = (None, None);
-        Some((show, plan, d.send_stop.clone()))
+        Some((show, plan, d.send_stop.clone(), d.generation))
     });
-    let Some((show, plan, stop)) = start else { return };
+    let Some((show, plan, stop, generation)) = start else { return };
     let app = app.clone();
     std::thread::spawn(move || {
         let order = Order { show: &show, plan: &plan, to, expect, en, desk: &desk };
@@ -40,17 +40,18 @@ pub fn send(app: &Arc<Shared>, to: To, expect: Option<String>, en: bool, desk: P
                 if told.replace(Some(s)) != Some(s) {
                     crate::log::write(&format!("send: {s:?}"));
                 }
-                app.change(|d| d.sending = Some(s))
+                app.change(|d| { if d.generation == generation { d.sending = Some(s) } })
             },
             &stop,
         );
         crate::log::write(&format!("send: {got:?}"));
         let now = resolve::look(&desk);
         app.change(|d| {
+            if d.generation != generation { return }
             d.sending = None;
             d.davinci = Some(now);
             match got {
-                Ok(s) => (d.sent, d.changed) = (Some(s), false),
+                Ok(s) => (d.sent, d.changed) = (Some(s), d.plan.as_deref() != Some(plan.as_ref())),
                 Err(Problem::Cancelled) => {}
                 Err(p) => d.trouble = Some(Trouble::Send(p)),
             }

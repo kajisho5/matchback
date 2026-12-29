@@ -7,9 +7,18 @@ use crate::{plan::Plan, show::Show, words::Names};
 use std::path::Path;
 
 /// 画面からの書き出し。XMLが出来上がるまで保存先は開かない。
-pub fn save(show: &Show, plan: &Plan, names: &Names, premiere: bool, path: &Path, progress: impl FnMut(u8)) -> std::io::Result<()> {
+pub fn save(show: &Show, plan: &Plan, names: &Names, premiere: bool, path: &Path, mut progress: impl FnMut(u8)) -> std::io::Result<()> {
     let xml = if premiere { xmeml::document(show, plan, names) } else { fcpxml::document(show, plan, &names.timeline, &names.multicam) };
-    xml.save(|| std::fs::File::create(path), progress)
+    // 同じディスクで最後に置き換える。書き込みや置き換えの失敗時は元のXMLを残す。
+    let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    xml.save(|| Ok(file.as_file_mut()), |n| {
+        if n < 100 { progress(n) }
+    })?;
+    file.as_file().sync_all()?;
+    file.persist(path)?;
+    progress(100);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -25,13 +34,32 @@ mod tests {
             audio: streams.clone(), codec: "h264".into(), uneven: false, field: None, lead: 0.0, zero: 0.0, run_up: None,
         };
         Show {
-            root: "/Volumes/SSD".into(), name: "収録".into(), clock: Clock::new(rate, false), origin: 108000, total: 600,
+            drp: None, root: "/Volumes/SSD".into(), name: "収録".into(), clock: Clock::new(rate, false), origin: 108000, total: 600,
             cameras: Default::default(), notes: vec![],
             program: vec![Part { media: media("1.mov"), start: 0 }, Part { media: media("2.mov"), start: 300 }],
             shots: vec![
                 Shot { start: 0, end: 180, source: Source::Program("PGM".into()), mix: 0 },
                 Shot { start: 180, end: 600, source: Source::Program("PGM".into()), mix: 0 },
             ],
+        }
+    }
+
+    #[test]
+    fn カメラの映像が欠けた区間だけ本線を使う() {
+        let mut show = recording(vec![2]);
+        let mut part = show.program[0].clone();
+        part.media.path = "cam.mov".into();
+        part.media.frames = 90;
+        let mut tail = part.clone();
+        tail.start = 120;
+        show.cameras.insert(1, crate::show::Camera { iso: vec![part, tail], ..Default::default() });
+        show.shots[0].source = Source::Camera(1);
+        let p = plan::build(&show, &[]);
+        assert_eq!(p.cuts.iter().map(|c| (c.start, c.end, c.angle)).collect::<Vec<_>>(),
+            [(0, 90, Some(1)), (90, 120, Some(p.program)), (120, 180, Some(1)), (180, 600, Some(p.program))]);
+        for k in 0..show.total {
+            let c = p.cuts.iter().find(|c| c.start <= k && k < c.end).unwrap();
+            assert!(p.at(c.angle.unwrap(), k).is_some());
         }
     }
 
@@ -67,6 +95,24 @@ mod tests {
         assert_eq!(tracks.len(), 4);
         assert!(tracks.iter().all(|s| s.contains("<trackindex>1</trackindex>")));
         assert!(!xml.contains("<clipindex>2</clipindex>"));
+    }
+
+    #[test]
+    fn 置き換えが失敗しても前の中身を残す() {
+        let show = recording(vec![2]);
+        let plan = plan::build(&show, &[]);
+        let dir = tempfile::tempdir().unwrap();
+        for premiere in [true, false] {
+            let path = dir.path().join(if premiere { "show.xml" } else { "show.fcpxml" });
+            std::fs::create_dir(&path).unwrap();
+            let old = path.join("old");
+            std::fs::write(&old, b"old").unwrap();
+            let mut progress = Vec::new();
+            assert!(save(&show, &plan, &names("test", false), premiere, &path, |n| progress.push(n)).is_err());
+            assert_eq!(std::fs::read(old).unwrap(), b"old");
+            assert_eq!(progress.last(), Some(&99));
+        }
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 
     #[test]

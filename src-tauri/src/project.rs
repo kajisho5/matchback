@@ -78,13 +78,13 @@ pub fn save(d: &Desk, to: &Path) -> Result<()> {
     let clips = d
         .files
         .iter()
-        .map(|f| Clip { place: Place::new(base, &f.path), size: f.media.as_ref().and_then(|m| m.stamp).map(|s| s.len), found: f.found.clone().filter(|_| f.state == State::Done), shift: f.shift, used: f.used })
+        .map(|f| Clip { place: Place::new(base, &f.path), size: f.media.as_ref().and_then(|m| m.stamp).map(|s| s.len), found: f.found.clone().filter(|_| matches!(f.state, State::Done | State::Gone)), shift: f.shift, used: f.used })
         .collect();
     // 素材の置き方が変わっていて、まだ見つけ直していないカットは書かない
     let key = cuts::key(&d.sure());
     let of = |t: &Take| (t.start, t.end, t.path.as_ref().and_then(|p| d.files.iter().position(|f| &f.path == p)));
     let cuts = d.cuts.iter().find(|c| c.key == key).map(|c| c.takes.iter().map(of).collect()).unwrap_or_default();
-    let b = Book { matchback: if show.bare() { 2 } else { 1 }, cuts, version: env!("CARGO_PKG_VERSION").into(), name: show.name.clone(), recording: Place::new(base, &show.root), program: keep::program(show), clips };
+    let b = Book { matchback: if show.bare() { 2 } else { 1 }, cuts, version: env!("CARGO_PKG_VERSION").into(), name: show.name.clone(), recording: Place::new(base, show.recording()), program: keep::program(show), clips };
     if keep::write(to, &b) { Ok(()) } else { Err(Trouble::Say(text!("この場所には保存できません。別の場所を選んでください。", "The project can't be saved here. Choose another location."))) }
 }
 
@@ -107,14 +107,23 @@ pub fn load(from: &Path) -> Result<(Show, Vec<File>, Vec<Take>)> {
     let b: Book = serde_json::from_value(v).map_err(|_| bad())?;
     let base = from.parent().unwrap_or(from);
     let root = b.recording.now(base);
-    if !root.exists() {
+    // 以前は親フォルダだけを保存していた。収録名が同じ記録だけを開く。
+    let root = if root.is_dir() {
+        std::fs::read_dir(&root).into_iter().flatten().flatten().map(|e| e.path())
+            .find(|p| p.file_stem().is_some_and(|n| n == b.name.as_str()) && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("drp")))
+            .ok_or_else(|| {
+                let name = &b.name;
+                Trouble::Say(text!("スイッチング情報（{name}.drp）が見つかりません。", "The switching data ({name}.drp) can't be found."))
+            })?
+    } else { root };
+    if !root.is_file() {
         let p = b.recording.path.display();
         if folder::is_video(&b.recording.path) {
             return Err(Trouble::Say(text!("PGM収録が見つかりません：{p}", "The PGM recording can't be found: {p}")));
         }
-        return Err(Trouble::Say(text!("ISO収録のフォルダが見つかりません：{p}", "The ISO recording folder can't be found: {p}")));
+        return Err(Trouble::Say(text!("ISO収録が見つかりません：{p}", "The ISO recording can't be found: {p}")));
     }
-    let show = if root.is_file() && folder::is_video(&root) { pgm::load(&root)? } else { atem::load(&root)? };
+    let show = if folder::is_video(&root) { pgm::load(&root)? } else { atem::load(&root)? };
     let program = keep::program(&show);
     let same_program = program.is_some() && program == b.program;
     // 末尾への追加だけなら、既に合わせた素材の位置は変わらない
@@ -129,7 +138,14 @@ pub fn load(from: &Path) -> Result<(Show, Vec<File>, Vec<Take>)> {
             let stamp = Stamp::read(&path);
             let same = stamp.is_some() && stamp == c.found.as_ref().and_then(|x| x.media.stamp);
             match (path.is_file(), c.found) {
-                (false, _) => f.state = State::Gone,
+                (false, found) => {
+                    f.state = State::Gone;
+                    // 同じ素材が戻ったと確認できるまでは、保存だけして同期済みにはしない。
+                    if let Some(mut x) = found.filter(|_| !show.bare() || extended) {
+                        x.media.path = path;
+                        (f.media, f.found) = (Some(x.media.clone()), Some(x));
+                    }
+                }
                 (true, Some(mut x)) if same && (!show.bare() || extended) => {
                     x.media.path = path;
                     (f.media, f.found, f.state) = (Some(x.media.clone()), Some(x), State::Done);

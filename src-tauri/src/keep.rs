@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 /// 合わせ方を変えたら増やす。古い控えは使わない
-const LOGIC: u32 = 4;
+const LOGIC: u32 = 5;
 
 /// 分割された収録は先頭ファイルだけでは続きの追加や差し替えが分からない
 pub fn program(show: &Show) -> Option<Vec<Stamp>> {
@@ -71,9 +71,9 @@ pub fn read<T: for<'a> Deserialize<'a>>(from: &Path) -> Option<T> {
 impl Keep {
     pub fn open(dir: &Path, show: &Show) -> Keep {
         // 切り替えの記録か、PGM収録のファイル。替わっていたら、前の答えは使わない
-        let record = if show.bare() { show.root.clone() } else { show.root.join(format!("{}.drp", show.name)) };
-        let file = dir.join("results").join(tag(&record) + ".json");
-        let now = if show.bare() { program(show) } else { Stamp::read(&record).map(|s| vec![s]) };
+        let record = show.recording();
+        let file = dir.join("results").join(tag(record) + ".json");
+        let now = if show.bare() { program(show) } else { Stamp::read(record).map(|s| vec![s]) };
         let book = read::<Book>(&file).filter(|b| b.logic == LOGIC && now.is_some() && b.show == now).unwrap_or_default();
         Keep { file: Some(file), book: Book { logic: LOGIC, show: now, ..book } }
     }

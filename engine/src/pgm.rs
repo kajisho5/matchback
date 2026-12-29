@@ -60,7 +60,7 @@ pub fn load(given: &Path) -> Result<Show> {
         program.push(Part { media, start });
     }
     let shots = vec![Shot { start: 0, end: total, source: Source::Nothing, mix: 0 }];
-    Ok(Show { root, name, clock, origin, total, cameras: BTreeMap::new(), program, shots, notes })
+    Ok(Show { drp: None, root, name, clock, origin, total, cameras: BTreeMap::new(), program, shots, notes })
 }
 
 /// 左の枠に落とされた物から、PGM収録を1つ選ぶ。フォルダなら中を見る。続きのファイルどうしなら、どれでもよい。

@@ -69,7 +69,7 @@ pub fn check(h: AppHandle, app: Arc<Shared>, data: PathBuf, asked: bool) {
 pub fn install(h: AppHandle, app: Arc<Shared>, data: PathBuf) {
     // 再確認で通信が途切れたり、表示と違うバージョンに替わったりしないようにする
     let Some(u) = app.change(|d| {
-        if d.update.installing || d.update.checking {
+        if d.update.installing || d.update.checking || d.opening || d.ask.is_some() {
             return None;
         }
         let u = d.update.pending.clone()?;
@@ -97,7 +97,7 @@ pub fn install(h: AppHandle, app: Arc<Shared>, data: PathBuf) {
                 match &d.project {
                     Some(p) => Bring { program: None, paths: vec![p.clone()] },
                     None => {
-                        let root = d.show.as_ref().map(|s| s.root.clone());
+                        let root = d.show.as_ref().map(|s| s.recording().to_path_buf());
                         let files = d.files.iter().map(|f| f.path.clone());
                         if d.show.as_ref().is_some_and(|s| s.bare()) { Bring { program: root, paths: files.collect() } } else { Bring { program: None, paths: root.into_iter().chain(files).collect() } }
                     }

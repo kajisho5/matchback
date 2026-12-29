@@ -1920,7 +1920,7 @@ dependencies = [
 
 [[package]]
 name = "matchback"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "matchback-engine",
  "serde",
@@ -1938,11 +1938,12 @@ dependencies = [
 
 [[package]]
 name = "matchback-engine"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "realfft",
  "serde",
  "serde_json",
+ "tempfile",
  "windows-sys 0.101.0",
 ]
 

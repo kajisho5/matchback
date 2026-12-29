@@ -45,6 +45,9 @@ pub struct Shot {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Show {
     pub root: PathBuf,
+    /// 選んだスイッチング情報。PGM収録だけなら None。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drp: Option<PathBuf>,
     pub name: String,
     pub clock: Clock,
     /// 本番の頭のタイムコード（フレーム）
@@ -66,6 +69,11 @@ pub struct Camera {
 }
 
 impl Show {
+    /// 同じフォルダに複数の収録があっても、同じ記録を開き直す
+    pub fn recording(&self) -> &Path {
+        self.drp.as_deref().unwrap_or(&self.root)
+    }
+
     /// 見つけたカットを入れる（PGM収録だけのとき）。素材の決まっていない所は、PGMの映像のままにする
     pub fn cut(&mut self, takes: &[Take], camera: impl Fn(&Path) -> Option<u32>) {
         self.shots.clear();
