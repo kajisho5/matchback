@@ -200,7 +200,7 @@ fn sound(app: &Arc<Shared>, me: &Player, from: i64, out: &Channel<Response>) {
         let mut run = part.and_then(|p| {
             let mut c = ffmpeg();
             c.args(["-ss", &format!("{:.6}", (k - p.start) as f64 / fps), "-i"]).arg(&p.media.path);
-            media::monitor_audio(&mut c, &p.media.audio);
+            media::monitor_audio(&mut c, &p.media.audio, left);
             c.args(["-vn", "-ac", "2", "-ar", &SR.to_string(), "-f", "f32le", "-"]);
             Running::start(c).ok()
         });

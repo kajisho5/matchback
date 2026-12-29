@@ -15,7 +15,7 @@ fn 左が無音でも右は聞こえる() {
     let m = media::probe(&path).unwrap();
     let mut c = tools::ffmpeg();
     c.arg("-i").arg(&path);
-    media::monitor_audio(&mut c, &m.audio);
+    media::monitor_audio(&mut c, &m.audio, 48000);
     let out = c.args(["-vn", "-ac", "2", "-ar", "48000", "-f", "f32le", "-"]).output().unwrap();
     std::fs::remove_file(path).unwrap();
     assert_eq!(m.audio, [1, 1]);
@@ -40,10 +40,17 @@ fn 左右のどちらが短くても長い方の末尾まで聞こえる() {
         assert!(c.args(["-map", "0:a", "-map", "1:a", "-c:a", "pcm_s16le", "-n"]).arg(&path).status().unwrap().success());
         let mut c = tools::ffmpeg();
         c.arg("-i").arg(&path);
-        media::monitor_audio(&mut c, &[1, 1]);
+        media::monitor_audio(&mut c, &[1, 1], 48000);
         let out = c.args(["-f", "f32le", "-"]).output().unwrap();
+        // 短い方が終わっている時刻から再生した場合も、長い方の音は出る
+        let mut seek = tools::ffmpeg();
+        seek.args(["-ss", "0.6", "-i"]).arg(&path);
+        media::monitor_audio(&mut seek, &[1, 1], 19200);
+        let tail = seek.args(["-f", "f32le", "-"]).output().unwrap();
         std::fs::remove_file(path).unwrap();
-        assert!(out.status.success());
+        assert!(out.status.success() && tail.status.success());
+        assert_eq!(tail.stdout.len(), 19200 * 8);
+        assert!(tail.stdout.chunks_exact(8).any(|b| b[(1 - short) * 4..(1 - short) * 4 + 4] != [0; 4]));
         assert_eq!(out.stdout.len(), 48000 * 8);
         for side in 0..2 {
             let peak = |from: usize, to: usize| out.stdout[from * 8..to * 8].chunks_exact(8)

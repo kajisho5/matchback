@@ -188,10 +188,12 @@ fn run_up(path: &Path) -> f64 {
 }
 
 /// PGMの左右が別のモノラル音声に入っている場合も、両方をモニターへ送る。
-pub fn monitor_audio(c: &mut Command, streams: &[u32]) {
+pub fn monitor_audio(c: &mut Command, streams: &[u32], samples: usize) {
     if matches!(streams, [1, 1, ..]) {
-        // join は短い側の末尾で止まる。左右を分けたまま、長い側の末尾まで音量を変えずに流す。
-        c.args(["-filter_complex", "[0:a:0]pan=stereo|FL=c0|FR=0*c0[l];[0:a:1]pan=stereo|FL=0*c0|FR=c0[r];[l][r]amix=inputs=2:duration=longest:normalize=0[pgm]", "-map", "[pgm]"]);
+        // 短い側だけ末尾に無音を足す。再生位置からこの区間の末尾まで、左右を同じ長さにしてから結合する
+        let fit = format!("aresample=48000,apad=whole_len={samples},atrim=end_sample={samples}");
+        let join = format!("[0:a:0]{fit}[l];[0:a:1]{fit}[r];[l][r]join=inputs=2:channel_layout=stereo:map=0.0-FL|1.0-FR[pgm]");
+        c.args(["-filter_complex", &join, "-map", "[pgm]"]);
     } else {
         c.args(["-map", "0:a:0"]);
     }
