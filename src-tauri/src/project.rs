@@ -1,6 +1,7 @@
 //! プロジェクトファイル（.matchback）。どの収録に、どの素材を、どう合わせたかだけを書く。映像は入れない。
 use crate::desk::{Cuts, Desk, File, State};
-use crate::keep::{self, Stamp};
+use crate::keep;
+use engine::media::Stamp;
 use engine::matching::Found;
 use engine::trouble::{Result, Trouble};
 use engine::cuts::{self, Take};
@@ -19,6 +20,8 @@ struct Book {
     version: String,
     name: String,
     recording: Place,
+    #[serde(default)]
+    program: Option<Vec<Stamp>>,
     clips: Vec<Clip>,
     /// 映像から見つけたカット。(始まり, 終わり, clips の何番目か)
     #[serde(default)]
@@ -75,13 +78,13 @@ pub fn save(d: &Desk, to: &Path) -> Result<()> {
     let clips = d
         .files
         .iter()
-        .map(|f| Clip { place: Place::new(base, &f.path), size: keep::stamp(&f.path).map(|s: Stamp| s.len), found: f.found.clone().filter(|_| f.state == State::Done), shift: f.shift, used: f.used })
+        .map(|f| Clip { place: Place::new(base, &f.path), size: f.media.as_ref().and_then(|m| m.stamp).map(|s| s.len), found: f.found.clone().filter(|_| f.state == State::Done), shift: f.shift, used: f.used })
         .collect();
     // 素材の置き方が変わっていて、まだ見つけ直していないカットは書かない
     let key = cuts::key(&d.sure());
     let of = |t: &Take| (t.start, t.end, t.path.as_ref().and_then(|p| d.files.iter().position(|f| &f.path == p)));
     let cuts = d.cuts.iter().find(|c| c.key == key).map(|c| c.takes.iter().map(of).collect()).unwrap_or_default();
-    let b = Book { matchback: if show.bare() { 2 } else { 1 }, cuts, version: env!("CARGO_PKG_VERSION").into(), name: show.name.clone(), recording: Place::new(base, &show.root), clips };
+    let b = Book { matchback: if show.bare() { 2 } else { 1 }, cuts, version: env!("CARGO_PKG_VERSION").into(), name: show.name.clone(), recording: Place::new(base, &show.root), program: keep::program(show), clips };
     if keep::write(to, &b) { Ok(()) } else { Err(Trouble::Say(text!("この場所には保存できません。別の場所を選んでください。", "The project can't be saved here. Choose another location."))) }
 }
 
@@ -112,6 +115,10 @@ pub fn load(from: &Path) -> Result<(Show, Vec<File>, Vec<Take>)> {
         return Err(Trouble::Say(text!("ISO収録のフォルダが見つかりません：{p}", "The ISO recording folder can't be found: {p}")));
     }
     let show = if root.is_file() && folder::is_video(&root) { pgm::load(&root)? } else { atem::load(&root)? };
+    let program = keep::program(&show);
+    let same_program = program.is_some() && program == b.program;
+    // 末尾への追加だけなら、既に合わせた素材の位置は変わらない
+    let extended = program.as_ref().zip(b.program.as_ref()).is_some_and(|(now, old)| now.starts_with(old));
     let cuts = b.cuts;
     let files: Vec<File> = b
         .clips
@@ -119,16 +126,28 @@ pub fn load(from: &Path) -> Result<(Show, Vec<File>, Vec<Take>)> {
         .map(|c| {
             let path = c.place.now(base);
             let mut f = File { shift: c.shift, used: c.used, ..File::new(0, path.clone()) };
-            let same = keep::stamp(&path).map(|s| s.len) == c.size && c.size.is_some();
+            let stamp = Stamp::read(&path);
+            let same = stamp.is_some() && stamp == c.found.as_ref().and_then(|x| x.media.stamp);
             match (path.is_file(), c.found) {
                 (false, _) => f.state = State::Gone,
-                (true, Some(mut x)) if same => {
+                (true, Some(mut x)) if same && (!show.bare() || extended) => {
                     x.media.path = path;
                     (f.media, f.found, f.state) = (Some(x.media.clone()), Some(x), State::Done);
                 }
+                // 旧形式では素材の同一性を確認できない。手動の位置は候補として残し、確定はしない
+                (true, Some(mut x)) if x.media.stamp.is_none() && c.size.is_some() && c.size == stamp.map(|s| s.len)
+                    && (x.how == engine::matching::How::Hand || c.shift != 0) => match media::probe(&path) {
+                    Ok(m) => {
+                        x.media = m.clone();
+                        x.hits.clear();
+                        x.status = engine::matching::Status::Undecided;
+                        (f.media, f.found, f.state) = (Some(m), Some(x), State::Done);
+                    }
+                    Err(e) => f.state = State::failed(e),
+                },
                 // 中身が替わっているか、まだ合わせていない素材は、合わせるところから始める
                 (true, _) => match media::probe(&path) {
-                    Ok(m) => (f.media, f.state) = (Some(m), State::Waiting),
+                    Ok(m) => (f.media, f.state, f.shift) = (Some(m), State::Waiting, 0),
                     Err(e) => f.state = State::failed(e),
                 },
             }
@@ -136,7 +155,10 @@ pub fn load(from: &Path) -> Result<(Show, Vec<File>, Vec<Take>)> {
         })
         .collect();
     // 1本でも合わせ直すなら、カットも見つけ直す
-    let whole = files.iter().all(|f| f.state == State::Done);
+    let whole = same_program && files.iter().all(|f| f.state == State::Done)
+        && cuts.first().is_some_and(|t| t.0 == 0) && cuts.last().is_some_and(|t| t.1 == show.total)
+        && cuts.windows(2).all(|w| w[0].1 == w[1].0)
+        && cuts.iter().all(|&(a, b, i)| a < b && i.is_none_or(|n| n < files.len()));
     let takes = cuts.into_iter().filter(|_| whole).map(|(start, end, i)| Take { start, end, path: i.and_then(|i| files.get(i)).map(|f| f.path.clone()) }).collect();
     Ok((show, files, takes))
 }

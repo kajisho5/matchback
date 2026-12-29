@@ -11,7 +11,7 @@ type Picture = ImageBitmap | null;
 
 /** 絵を1枚取り寄せる。少し前の物は手元に残しておく */
 const cache = new Map<string, Promise<Picture>>();
-function load(shot: Shot | null, w: number, h: number, generation: number): Promise<Picture> {
+function load(shot: Shot | null, w: number, h: number, generation: string): Promise<Picture> {
   if (!shot) return Promise.resolve(null);
   const url = frameUrl(shot, w, h);
   const key = `${generation} ${url}`;
@@ -119,6 +119,7 @@ export function Monitor({ view, sel, k, seek, jump, halt, cut, cue, pair, setPai
 
   // 止まっているとき。続けて動かされたら、いちばん新しい所だけを取り寄せる
   const want = useRef(0);
+  const pictures = `${show.generation}:${show.pictures}`;
   const placed = file ? `${file.camera} ${file.span?.[0]} ${file.shift}` : `${view.lanes}`;
   useEffect(() => {
     if (playing || w === 0) return;
@@ -127,7 +128,7 @@ export function Monitor({ view, sel, k, seek, jump, halt, cut, cue, pair, setPai
     void api.pair(sel, k).then(async (p) => {
       if (!live) return;
       setPair(p);
-      const got = await Promise.all([load(p.left, pw, ph, show.generation), load(p.right, pw, ph, show.generation)]);
+      const got = await Promise.all([load(p.left, pw, ph, pictures), load(p.right, pw, ph, pictures)]);
       if (me === want.current) {
         paint(got[0], got[1]);
         setReady(true);
@@ -136,7 +137,7 @@ export function Monitor({ view, sel, k, seek, jump, halt, cut, cue, pair, setPai
     return () => {
       live = false;
     };
-  }, [k, sel, placed, playing, pw, ph, w, paint, show.generation, setPair]);
+  }, [k, sel, placed, playing, pw, ph, w, paint, pictures, setPair]);
 
   // 再生
   const at = useRef(k);

@@ -59,6 +59,25 @@ impl File {
     pub fn new(id: u32, path: PathBuf) -> File {
         File { id, path, media: None, state: State::Reading, found: None, shift: 0, used: true, check: false }
     }
+    /// ドライブの再接続と、場所の選び直しで同じ判定を使う
+    pub fn reconnect(&mut self, path: PathBuf, got: engine::trouble::Result<Media>) {
+        self.path = path;
+        match got {
+            Ok(m) => {
+                if let Some(x) = self.found.as_mut().filter(|x| m.stamp.is_some() && x.media.stamp == m.stamp) {
+                    x.media = m.clone();
+                    self.state = State::Done;
+                } else {
+                    (self.found, self.shift, self.check, self.state) = (None, 0, false, State::Waiting);
+                }
+                self.media = Some(m);
+            }
+            Err(e) => {
+                (self.media, self.found, self.shift, self.check) = (None, None, 0, false);
+                self.state = if self.path.is_file() { State::failed(e) } else { State::Gone };
+            }
+        }
+    }
     pub fn name(&self) -> String {
         self.path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
     }
@@ -173,6 +192,8 @@ pub struct Bring {
 pub struct Desk {
     /// 本番を入れ替えるたびに増える。古い仕事の答えを捨てるのに使う
     pub generation: u64,
+    /// 同じ本番を開いたまま素材が替わったとき、画面に残った絵を取り直すための番号
+    pub pictures: u64,
     pub rev: u64,
     pub opening: bool,
     /// ISO収録より先に入れられた元素材。収録が入ったら足す
@@ -260,6 +281,7 @@ impl Desk {
             })
             .collect();
         if back { self.future.push(now) } else { self.past.push(now) }
+        self.pictures += 1;
         self.last = None;
         self.paused = false;
         self.stop.again();
@@ -331,7 +353,7 @@ impl Desk {
             settle_bare(&mut group, show.fps());
         }
         let key = cuts::key(&self.sure());
-        let takes = self.cuts.iter().find(|c| c.key == key).map(|c| &c.takes).or(self.partial.as_ref()).or(self.cuts.last().map(|c| &c.takes)).filter(|_| !key.is_empty());
+        let takes = self.cuts.iter().find(|c| c.key == key).map(|c| &c.takes).or(self.partial.as_ref()).filter(|_| !key.is_empty());
         let camera = |p: &std::path::Path| self.files.iter().filter(on).find(|f| f.path == p && f.matched()).and_then(|f| f.found.as_ref()?.camera);
         let takes = takes.cloned().unwrap_or_default();
         show.cut(&takes, camera);

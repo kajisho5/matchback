@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 /// いまのDaVinciのようすを見て、机に書いておく。見ている間に重ねて頼まれても、1回で済ませる。
 pub fn look(app: &Arc<Shared>, desk: PathBuf) {
-    let busy = app.change(|d| std::mem::replace(&mut d.looking, true) || d.sending.is_some());
+    let busy = app.change(|d| d.sending.is_some() || std::mem::replace(&mut d.looking, true));
     if busy {
         return;
     }
@@ -56,4 +56,17 @@ pub fn send(app: &Arc<Shared>, to: To, expect: Option<String>, en: bool, desk: P
             }
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 送信中に問い合わせても確認中のままにしない() {
+        let app = Shared::new();
+        app.change(|d| d.sending = Some(resolve::Step::Loading));
+        look(&app, PathBuf::new());
+        assert!(!app.look().looking);
+    }
 }

@@ -45,6 +45,7 @@ pub struct ProjectView {
 #[derive(Serialize)]
 pub struct ShowView {
     pub generation: u64,
+    pub pictures: u64,
     pub name: String,
     pub root: String,
     pub num: i64,
@@ -112,6 +113,7 @@ pub struct Info {
 pub fn view(d: &Desk) -> View {
     let show = d.show.as_ref().map(|s| ShowView {
         generation: d.generation,
+        pictures: d.pictures,
         name: s.name.clone(),
         root: s.root.to_string_lossy().into_owned(),
         num: s.clock.rate.num,

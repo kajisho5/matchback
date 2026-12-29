@@ -13,6 +13,7 @@ export type Lanes = { rev: number; cameras: Record<string, Bar[]>; air: Bar[] };
 
 export type Show = Rate & {
   generation: number;
+  pictures?: number;
   name: string;
   root: string;
   drop: boolean;

@@ -47,14 +47,14 @@ pub fn work(app: Arc<Shared>, generation: u64, show: Arc<Show>, stop: Stop) {
             Task::Prepare => app.change(|d| d.ready = d.ready || d.generation == generation),
             Task::Cuts => find(&app, generation, &show, m, &shelf, &stop),
             Task::Place(id) => {
-                let Some(media) = begin(&app, id, State::Working) else { continue };
+                let Some(media) = begin(&app, id, generation) else { continue };
                 let got = m.place(&media, &part);
                 app.change(|d| {
                     if d.generation != generation {
                         return;
                     }
                     d.job = None;
-                    let Some(f) = d.file_mut(id) else { return };
+                    let Some(f) = d.file_mut(id).filter(|f| f.state == State::Working && f.media.as_ref() == Some(&media)) else { return };
                     match got {
                         Ok(found) => (f.found, f.state) = (Some(found), State::Done),
                         Err(trouble::Trouble::Cancelled) => {
@@ -180,12 +180,27 @@ fn halt(d: &mut Desk) {
     d.paused = true;
 }
 
-fn begin(app: &Arc<Shared>, id: u32, state: State) -> Option<Media> {
+fn begin(app: &Arc<Shared>, id: u32, generation: u64) -> Option<Media> {
+    // 読み込み中に削除して取り消すと、読み込み結果が届いていないことがある
+    let missing = {
+        let d = app.look();
+        let f = d.file(id)?;
+        f.media.is_none().then(|| f.path.clone())
+    };
+    let read = missing.map(|path| {
+        let got = engine::media::probe(&path);
+        (path, got)
+    });
     app.change(|d| {
+        if d.generation != generation || d.paused { return None }
+        let f = d.file_mut(id).filter(|f| f.state == State::Waiting && f.used)?;
+        if let Some((path, got)) = read.filter(|(p, _)| p == &f.path && f.media.is_none()) {
+            f.reconnect(path, got);
+        }
+        let m = f.media.clone()?;
+        f.state = State::Working;
         d.job = Some(Job { file: Some(id), part: 0.0 });
-        let f = d.file_mut(id)?;
-        f.state = state;
-        f.media.clone()
+        Some(m)
     })
 }
 
@@ -202,5 +217,27 @@ fn progress(app: &Arc<Shared>, generation: u64, file: Option<u32>) -> impl Fn(f3
                 }
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::desk::File;
+
+    #[test]
+    fn 削除を取り消した素材が無くても処理中のままにしない() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = Shared::new();
+        app.change(|d| {
+            d.files.push(File::new(1, dir.path().join("missing.mov")));
+            d.mark("remove", 1);
+            d.files.clear();
+            d.step(true);
+        });
+        assert!(begin(&app, 1, 0).is_none());
+        let d = app.look();
+        assert_eq!(d.file(1).unwrap().state, State::Gone);
+        assert!(d.job.is_none());
     }
 }

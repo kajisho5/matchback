@@ -274,7 +274,7 @@ pub struct Take {
 
 /// 小さくした絵の控え。素材をずらしたり足したりしても、前に読んだ所は読み直さない
 #[derive(Default)]
-pub struct Shelf(Mutex<(HashMap<(PathBuf, i64, i64), Arc<Vec<u8>>>, usize)>, Mutex<HashMap<PathBuf, Arc<Option<Keys>>>>);
+pub struct Shelf(Mutex<(HashMap<(PathBuf, Option<media::Stamp>, i64, i64), Arc<Vec<u8>>>, usize)>, Mutex<HashMap<(PathBuf, Option<media::Stamp>), Arc<Option<Keys>>>>);
 
 /// 素材1本の、キーフレームだけを抜き出した物
 pub struct Keys {
@@ -291,16 +291,16 @@ impl Keys {
 impl Shelf {
     /// 素材のキーフレーム。1本につき1回だけ読む
     pub fn keys(&self, m: &Media, stop: &Stop) -> Result<Arc<Option<Keys>>> {
-        if let Some(k) = self.1.lock().unwrap().get(&m.path) {
+        if let Some(k) = self.1.lock().unwrap().get(&(m.path.clone(), m.stamp)) {
             return Ok(k.clone());
         }
         let k = Arc::new(media::keys(m, stop)?.map(|(at, pic)| Keys { at, pic: halve(&pic, PIC.0) }));
-        self.1.lock().unwrap().insert(m.path.clone(), k.clone());
+        self.1.lock().unwrap().insert((m.path.clone(), m.stamp), k.clone());
         Ok(k)
     }
 
     fn read(&self, m: &Media, first: i64, count: i64, stop: &Stop) -> Result<Arc<Vec<u8>>> {
-        let key = (m.path.clone(), first, count);
+        let key = (m.path.clone(), m.stamp, first, count);
         if let Some(p) = self.0.lock().unwrap().0.get(&key) {
             return Ok(p.clone());
         }
@@ -517,7 +517,7 @@ fn tidy(who: &mut [u16]) {
 
 /// 何を手がかりに見つけたカットか。素材の位置が変わったら、見つけ直す
 pub fn key(files: &[Found]) -> String {
-    let mut v: Vec<String> = files.iter().map(|f| format!("{}|{:.4}|{:.7}", f.media.path.display(), f.lag, f.slope)).collect();
+    let mut v: Vec<String> = files.iter().map(|f| format!("{}|{:?}|{:.4}|{:.7}", f.media.path.display(), f.media.stamp, f.lag, f.slope)).collect();
     v.sort();
     v.join("\n")
 }

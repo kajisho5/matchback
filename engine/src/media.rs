@@ -26,8 +26,41 @@ pub enum Field {
     Bottom,
 }
 
+/// 同名・同じ大きさの別素材を見分ける。大きな収録でも、読んでおくのは頭・中央・末尾だけ。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Stamp {
+    pub len: u64,
+    pub modified: u64,
+    pub sample: u64,
+}
+
+impl Stamp {
+    pub fn read(path: &Path) -> Option<Self> {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut file = std::fs::File::open(path).ok()?;
+        let meta = file.metadata().ok()?;
+        let len = meta.len();
+        let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos() as u64;
+        let mut bytes = [0; 16384];
+        let n = len.min(bytes.len() as u64) as usize;
+        let last = len - n as u64;
+        let mut sample = 0xcbf2_9ce4_8422_2325u64;
+        for at in [0, last / 2, last] {
+            file.seek(SeekFrom::Start(at)).ok()?;
+            file.read_exact(&mut bytes[..n]).ok()?;
+            for &b in &bytes[..n] {
+                sample = (sample ^ b as u64).wrapping_mul(0x0100_0000_01b3);
+            }
+            if last == 0 { break }
+        }
+        Some(Self { len, modified, sample })
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Media {
+    #[serde(default)]
+    pub stamp: Option<Stamp>,
     pub path: PathBuf,
     pub seconds: f64,
     pub rate: Rate,
@@ -125,6 +158,7 @@ pub fn probe(path: &Path) -> Result<Media> {
     };
     let kind = fmt["format_name"].as_str().unwrap_or("");
     Ok(Media {
+        stamp: Stamp::read(path),
         path: path.to_path_buf(),
         seconds: frames as f64 / rate.fps(),
         rate,
@@ -156,7 +190,8 @@ fn run_up(path: &Path) -> f64 {
 /// PGMの左右が別のモノラル音声に入っている場合も、両方をモニターへ送る。
 pub fn monitor_audio(c: &mut Command, streams: &[u32]) {
     if matches!(streams, [1, 1, ..]) {
-        c.args(["-filter_complex", "[0:a:0][0:a:1]join=inputs=2:channel_layout=stereo:map=0.0-FL|1.0-FR[pgm]", "-map", "[pgm]"]);
+        // join は短い側の末尾で止まる。左右を分けたまま、長い側の末尾まで音量を変えずに流す。
+        c.args(["-filter_complex", "[0:a:0]pan=stereo|FL=c0|FR=0*c0[l];[0:a:1]pan=stereo|FL=0*c0|FR=c0[r];[l][r]amix=inputs=2:duration=longest:normalize=0[pgm]", "-map", "[pgm]"]);
     } else {
         c.args(["-map", "0:a:0"]);
     }
@@ -200,7 +235,7 @@ pub type Pictures = Arc<Vec<u8>>;
 /// 同じ所を何度も読まないための控え。
 #[derive(Default)]
 pub struct Album {
-    seen: Mutex<HashMap<(PathBuf, i64, i64, i64), Pictures>>,
+    seen: Mutex<HashMap<(PathBuf, Option<Stamp>, i64, i64, i64), Pictures>>,
 }
 
 /// 大きい絵は、パソコンに付いている再生用の回路に手伝わせる（MacとWindows）
@@ -262,7 +297,7 @@ impl Album {
         if count <= 0 {
             return Ok(Arc::default());
         }
-        let key = (m.path.clone(), first, count, skip + 2 * i64::from(split));
+        let key = (m.path.clone(), m.stamp, first, count, skip + 2 * i64::from(split));
         if let Some(p) = self.seen.lock().unwrap().get(&key) {
             return Ok(p.clone());
         }

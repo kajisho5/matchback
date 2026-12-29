@@ -105,7 +105,7 @@ mod tests {
 
     fn media(path: &str, seconds: f64, tc: Option<&str>) -> Media {
         let rate = Rate { num: 30000, den: 1001 };
-        Media { path: path.into(), seconds, rate, frames: (seconds * rate.fps()).round() as i64, counted: true, size: (1920, 1080), tc: tc.map(Into::into), audio: vec![2], codec: "h264".into(), uneven: false, field: None, lead: 0.0, zero: 0.0, run_up: None }
+        Media { stamp: None, path: path.into(), seconds, rate, frames: (seconds * rate.fps()).round() as i64, counted: true, size: (1920, 1080), tc: tc.map(Into::into), audio: vec![2], codec: "h264".into(), uneven: false, field: None, lead: 0.0, zero: 0.0, run_up: None }
     }
     fn found(path: &str, start: f64, seconds: f64) -> Found {
         Found { lag: -start, ..Found::new(media(path, seconds, None)) }

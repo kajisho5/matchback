@@ -84,7 +84,7 @@ export function Timeline({ view, lanes, wave, sel, choose, k, seek, playing, act
           setBeat((b) => b + 1);
         });
       }),
-    [show.generation],
+    [show.generation, show.pictures],
   );
 
   useLayoutEffect(() => {

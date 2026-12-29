@@ -40,6 +40,7 @@ export class Playback {
   private readonly last: (Promise<Picture> | null)[] = [null, null];
   private t0: number | null = null;
   private held = true;
+  private readyAt: number | null = null;
   private ended = false;
   private timer = 0;
   private told = 0;
@@ -129,11 +130,14 @@ export class Playback {
     return k + n >= this.total ? READY : n;
   }
 
-  private readonly tick = () => {
+  private readonly tick = (now: number) => {
     if (this.ended) return;
     this.timer = requestAnimationFrame(this.tick);
     if (this.t0 === null) {
       if (this.stock(this.from) < READY) return;
+      // 音のない区間にも再生側から無音が届く。読み出し自体が止まった場合だけ映像を先に出す。
+      this.readyAt ??= now;
+      if (this.sounds.length === 0 && now - this.readyAt < 2000) return;
       this.t0 = this.ctx.currentTime + 0.06;
       this.held = false;
       for (const s of this.sounds) this.ring(s.n, s.buf);

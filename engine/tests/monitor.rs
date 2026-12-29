@@ -25,3 +25,35 @@ fn 左が無音でも右は聞こえる() {
     assert!(frames.clone().all(|b| b[..4] == [0; 4]));
     assert!(frames.any(|b| f32::from_le_bytes(b[4..].try_into().unwrap()).abs() > 0.1));
 }
+
+#[test]
+#[ignore = "素材の作成にlavfi付きのFFmpegが必要"]
+fn 左右のどちらが短くても長い方の末尾まで聞こえる() {
+    for short in [0, 1] {
+        let mut c = tools::ffmpeg();
+        for side in 0..2 {
+            let duration = if side == short { "0.4" } else { "1" };
+            c.args(["-f", "lavfi", "-i", &format!("sine=sample_rate=48000:duration={duration}")]);
+        }
+        // 実際の素材と同じように音声2本を1つの入力にまとめる
+        let path = std::env::temp_dir().join(format!("matchback-mono-{}-{short}.mov", std::process::id()));
+        assert!(c.args(["-map", "0:a", "-map", "1:a", "-c:a", "pcm_s16le", "-n"]).arg(&path).status().unwrap().success());
+        let mut c = tools::ffmpeg();
+        c.arg("-i").arg(&path);
+        media::monitor_audio(&mut c, &[1, 1]);
+        let out = c.args(["-f", "f32le", "-"]).output().unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert!(out.status.success());
+        assert_eq!(out.stdout.len(), 48000 * 8);
+        for side in 0..2 {
+            let peak = |from: usize, to: usize| out.stdout[from * 8..to * 8].chunks_exact(8)
+                .map(|b| f32::from_le_bytes(b[side * 4..side * 4 + 4].try_into().unwrap()).abs()).fold(0.0f32, f32::max);
+            assert!(peak(0, 18000) > 0.1);
+            if side == short {
+                assert_eq!(peak(24000, 48000), 0.0);
+            } else {
+                assert_eq!(peak(0, 18000), peak(24000, 48000));
+            }
+        }
+    }
+}

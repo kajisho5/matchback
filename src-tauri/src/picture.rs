@@ -165,6 +165,8 @@ enum Want {
     Thumb { cam: u32, frame: i64, h: u32, gray: bool },
 }
 
+type FrameKey = (PathBuf, Option<media::Stamp>, i64, u32, u32);
+
 /// 取り出しの受付。新しく頼まれた物から片付ける
 pub struct Pictures {
     app: Arc<Shared>,
@@ -172,7 +174,7 @@ pub struct Pictures {
     line: Mutex<(VecDeque<(Want, Reply)>, VecDeque<(Want, Reply)>)>,
     bell: Condvar,
     /// 最近出した絵の控え。出した順
-    seen: Mutex<(HashMap<(String, i64, u32), Arc<Vec<u8>>>, VecDeque<(String, i64, u32)>)>,
+    seen: Mutex<(HashMap<FrameKey, Arc<Vec<u8>>>, VecDeque<FrameKey>)>,
 }
 
 impl Pictures {
@@ -207,7 +209,8 @@ impl Pictures {
 
     fn frame(&self, key: String, at: i64, w: u32, h: u32) -> Option<Vec<u8>> {
         let m = media_of(&self.app.look(), &key)?;
-        let id = (m.path.to_string_lossy().into_owned(), at, w);
+        let id = (m.path.clone(), m.stamp, at, w, h);
+        if m.stamp.is_none() { return frame(&m, at, w, h) }
         if let Some(b) = self.seen.lock().unwrap().0.get(&id) {
             return Some(b.to_vec());
         }
@@ -238,7 +241,8 @@ impl Pictures {
                 (p.media.clone(), k - p.start)
             }
         };
-        let file = self.dir.join(crate::keep::tag(&m.path)).join(format!("{at}-{h}{}.jpg", if gray { "g" } else { "" }));
+        let Some(s) = m.stamp else { return thumb(&m, at, h, gray) };
+        let file = self.dir.join(crate::keep::tag(&m.path)).join(format!("{}-{}-{:016x}-{at}-{h}{}.jpg", s.len, s.modified, s.sample, if gray { "g" } else { "" }));
         if let Ok(b) = std::fs::read(&file) {
             return Some(b);
         }

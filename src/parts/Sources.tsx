@@ -134,7 +134,7 @@ function Peek({ view, lanes, sel, file, go }: { view: View; lanes: Lanes; sel: S
   const seen = cam >= 0 && at >= 0 && at < show.total;
   const body = (
     <>
-      <span className="block h-[63px] w-28 flex-none bg-black">{seen && <img key={`${cam}-${at}`} src={thumbUrl(cam, at, 126, false)} alt="" draggable={false} className="block h-[63px] w-28" />}</span>
+      <span className="block h-[63px] w-28 flex-none bg-black">{seen && <img key={`${show.pictures}-${cam}-${at}`} src={thumbUrl(cam, at, 126, false)} alt="" draggable={false} className="block h-[63px] w-28" />}</span>
       <span className="min-w-0 leading-[18px]">
         <b className="block truncate font-semibold">{lines[0]}</b>
         <span className="block truncate">{lines[1]}</span>

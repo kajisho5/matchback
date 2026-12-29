@@ -79,7 +79,7 @@ impl Show {
         }
         let end = self.shots.last().map_or(0, |s| s.end);
         if end < self.total {
-            self.shots.push(Shot { start: end, end: self.total, source: Source::Nothing, mix: 0 });
+            self.shots.push(Shot { start: end, end: self.total, source: Source::Program("PGM".into()), mix: 0 });
         }
     }
     pub fn fps(&self) -> f64 {

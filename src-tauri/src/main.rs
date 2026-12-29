@@ -300,7 +300,7 @@ fn add(app: &Arc<Shared>, paths: &[PathBuf]) -> bool {
             if d.generation != generation {
                 return;
             }
-            if let Some(f) = d.file_mut(*id) {
+            if let Some(f) = d.file_mut(*id).filter(|f| f.path == *path && f.state == State::Reading) {
                 match got {
                     Ok(m) => (f.media, f.state) = (Some(m), State::Waiting),
                     Err(e) => {
@@ -318,25 +318,28 @@ fn add(app: &Arc<Shared>, paths: &[PathBuf]) -> bool {
 fn roll_call(app: &Arc<Shared>) {
     let app = app.clone();
     std::thread::spawn(move || {
-        let (generation, all): (u64, Vec<(u32, PathBuf, bool)>) = {
+        let (generation, all) = {
             let d = app.look();
-            (d.generation, d.files.iter().filter(|f| matches!(f.state, State::Done | State::Gone)).map(|f| (f.id, f.path.clone(), f.state == State::Gone)).collect())
+            let files: Vec<_> = d.files.iter().filter(|f| matches!(f.state, State::Done | State::Gone))
+                .map(|f| (f.id, f.path.clone(), f.state.clone(), f.media.as_ref().and_then(|m| m.stamp))).collect();
+            (d.generation, files)
         };
         // ネットワークの先は、答えが返るまで何秒もかかることがある。机は止めない
-        let moved: Vec<(u32, PathBuf)> = all.into_iter().filter(|(_, p, gone)| p.is_file() == *gone).map(|(id, p, _)| (id, p)).collect();
-        for (id, path) in moved {
+        for (id, path, state, old) in all {
             let back = path.is_file();
-            let media = if back { media::probe(&path).ok() } else { None };
+            if (!back && state == State::Gone) || (back && state == State::Done && old.is_some() && old == media::Stamp::read(&path)) {
+                continue;
+            }
+            let got = back.then(|| media::probe(&path));
             app.change(|d| {
-                let same = d.generation == generation;
-                let Some(f) = d.file_mut(id).filter(|_| same) else { return };
-                f.state = match (back, &f.found, &media) {
-                    (false, ..) => State::Gone,
-                    (true, Some(_), _) => State::Done,
-                    (true, None, Some(_)) => State::Waiting,
-                    _ => return,
-                };
-                f.media = media.or(f.media.take());
+                if d.generation != generation { return }
+                let Some(f) = d.file_mut(id).filter(|f| f.path == path && f.state == state && f.media.as_ref().and_then(|m| m.stamp) == old) else { return };
+                if let Some(got) = got {
+                    f.reconnect(path, got);
+                } else {
+                    f.state = State::Gone;
+                }
+                d.pictures += 1;
                 d.rebuild();
             });
         }
@@ -363,20 +366,8 @@ fn relocate(c: Here, id: u32, path: PathBuf) {
         app.change(|d| {
             d.mark("relocate", id);
             if let Some(f) = d.file_mut(id) {
-                // 同じ中身を別の場所に移しただけなら、合わせ直さなくて済む
-                let same = match (&f.found, &got) {
-                    (Some(x), Ok(m)) => x.media.frames == m.frames && x.media.rate == m.rate && x.media.size == m.size,
-                    _ => false,
-                };
-                if same {
-                    let m = got.unwrap();
-                    if let Some(x) = &mut f.found {
-                        x.media.path = path.clone();
-                    }
-                    (f.path, f.media, f.state) = (path, Some(m), State::Done);
-                } else {
-                    *f = File { media: got.as_ref().ok().cloned(), state: got.map_or_else(State::failed, |_| State::Waiting), ..File::new(id, path) };
-                }
+                f.reconnect(path, got);
+                d.pictures += 1;
             }
             d.rebuild();
         });

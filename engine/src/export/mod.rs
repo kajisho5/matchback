@@ -20,6 +20,7 @@ mod tests {
     fn recording(streams: Vec<u32>) -> Show {
         let rate = Rate { num: 30, den: 1 };
         let media = |file: &str| Media {
+            stamp: None,
             path: file.into(), seconds: 10.0, rate, frames: 300, counted: true, size: (1920, 1080), tc: None,
             audio: streams.clone(), codec: "h264".into(), uneven: false, field: None, lead: 0.0, zero: 0.0, run_up: None,
         };
@@ -32,6 +33,16 @@ mod tests {
                 Shot { start: 180, end: 600, source: Source::Program("PGM".into()), mix: 0 },
             ],
         }
+    }
+
+    #[test]
+    fn 分割収録の未判定の末尾を空白にしない() {
+        let mut show = recording(vec![2]);
+        show.cut(&[crate::cuts::Take { start: 0, end: 300, path: None }], |_| None);
+        let plan = plan::build(&show, &[]);
+        assert!(plan.cuts.iter().all(|c| c.angle == Some(plan.program)));
+        let xml = fcpxml::write(&show, &plan, "test", "multi");
+        assert!(!xml.contains("<gap "));
     }
 
     #[test]
