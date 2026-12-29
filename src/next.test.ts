@@ -5,7 +5,7 @@ import { speak, t } from "./words";
 
 const show = { generation: 1, name: "架空公演", root: "/a", num: 60000, den: 1001, drop: true, bare: false, origin: 0, total: 9000, width: 1920, height: 1080, cameras: [{ n: 1, name: "Camera 1" }], cuts: [0], shots: [1], sound: true, notes: [] };
 const file = (id: number, state: File["state"], more: Partial<File> = {}): File => ({ id, name: `C${id}.MP4`, path: `/b/C${id}.MP4`, camera: 1, state, note: { ja: "", en: "" }, used: true, info: null, span: [0, 100], shift: 0, points: 5, worst: 0.2, drift: null, slips: [0, 0], overlap: 0, ...more });
-const view = (more: Partial<View> = {}): View => ({ rev: 1, opening: false, held: 0, ask: false, show, files: [], lanes: 1, job: null, paused: false, ready: true, cutting: false, davinci: { state: "closed" }, sending: null, sent: null, changed: false, trouble: null, update: { version: null, part: null }, project: null, undo: false, redo: false, ...more });
+const view = (more: Partial<View> = {}): View => ({ rev: 1, opening: false, held: 0, ask: false, show, files: [], lanes: 1, job: null, paused: false, ready: true, cutting: false, davinci: { state: "closed" }, sending: null, sent: null, changed: false, trouble: null, update: { checking: false, installing: false, version: null, part: null }, project: null, undo: false, redo: false, ...more });
 const go = (n: ReturnType<typeof next>) => [...n.buttons, ...n.far].filter((b) => b.go).map((b) => b.label);
 
 describe("次は", () => {

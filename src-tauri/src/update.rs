@@ -15,20 +15,51 @@ pub fn check(h: AppHandle, app: Arc<Shared>, data: PathBuf, asked: bool) {
     if cfg!(debug_assertions) && !asked {
         return;
     }
+    if app.change(|d| {
+        if d.update.installing {
+            return true;
+        }
+        d.update.asked |= asked;
+        std::mem::replace(&mut d.update.checking, true)
+    }) {
+        return;
+    }
     tauri::async_runtime::spawn(async move {
-        let got = match h.updater() {
+        let automatic_test = std::env::var_os("MATCHBACK_UPDATE_NOW").is_some();
+        // 試験用の配布先は、同期が終わるまで返事を待たせる。
+        let builder = h.updater_builder().configure_client(move |client| {
+            if automatic_test { client } else { client.connect_timeout(Duration::from_secs(15)).read_timeout(Duration::from_secs(60)) }
+        });
+        let got = match builder.build() {
             Ok(u) => u.check().await,
             Err(e) => Err(e),
         };
-        let found = matches!(got, Ok(Some(_)));
-        app.change(|d| match got {
-            Ok(Some(new)) => d.update.version = Some(new.version),
-            Ok(None) if asked => d.trouble = Some(Trouble::Newest(h.package_info().version.to_string())),
-            Err(e) if asked => d.trouble = Some(Trouble::Update(e.to_string())),
-            _ => {}
+        let found = app.change(|d| {
+            d.update.checking = false;
+            let asked = std::mem::take(&mut d.update.asked);
+            match got {
+                Ok(Some(new)) => {
+                    d.update.version = Some(new.version.clone());
+                    d.update.pending = Some(Arc::new(new));
+                    return true;
+                }
+                Ok(None) => {
+                    d.update = Default::default();
+                    if asked {
+                        d.trouble = Some(Trouble::Newest(h.package_info().version.to_string()));
+                    }
+                }
+                Err(e) => {
+                    crate::log::write(&format!("update check: {e}"));
+                    if asked {
+                        d.trouble = Some(Trouble::Update(e.to_string()));
+                    }
+                }
+            }
+            false
         });
         // 試験用。押されるのを待たずに入れ替える（tests/app/update.py）
-        if found && std::env::var_os("MATCHBACK_UPDATE_NOW").is_some() {
+        if found && automatic_test {
             install(h, app, data);
         }
     });
@@ -36,18 +67,23 @@ pub fn check(h: AppHandle, app: Arc<Shared>, data: PathBuf, asked: bool) {
 
 /// ダウンロードして署名を確かめ、入れ替えて開き直す。入れてあった素材は、開き直したあとに戻す
 pub fn install(h: AppHandle, app: Arc<Shared>, data: PathBuf) {
-    if app.change(|d| d.update.part.replace(0.0).is_some()) {
-        return;
-    }
+    // 再確認で通信が途切れたり、表示と違うバージョンに替わったりしないようにする
+    let Some(u) = app.change(|d| {
+        if d.update.installing || d.update.checking {
+            return None;
+        }
+        let u = d.update.pending.clone()?;
+        d.update.installing = true;
+        Some(u)
+    }) else { return };
     tauri::async_runtime::spawn(async move {
         let (mut got, tell) = (0usize, app.clone());
         let done = async {
-            let Some(u) = h.updater()?.check().await? else { return Ok(false) };
             let b = u
                 .download(
                     move |n, all| {
                         got += n;
-                        tell.change(|d| d.update.part = Some(all.map_or(0.0, |a| got as f32 / a.max(1) as f32)));
+                        tell.change(|d| d.update.part = all.filter(|&a| a > 0).map(|a| (got as f32 / a as f32).min(0.99)));
                     },
                     || {},
                 )
@@ -67,19 +103,25 @@ pub fn install(h: AppHandle, app: Arc<Shared>, data: PathBuf) {
                     }
                 }
             };
+            let reopen = Reopen(data.join("reopen.json"));
             if all != Bring::default() {
-                Reopen(data.join("reopen.json")).write(&all);
+                reopen.write(&all);
             }
             #[cfg(windows)]
             engine::tools::end_all();
-            u.install(b)?;
-            Ok::<bool, tauri_plugin_updater::Error>(true)
+            if let Err(e) = u.install(b) {
+                // 入れ替わらなかったのに、次の起動で古い素材を開かない
+                let _ = std::fs::remove_file(&reopen.0);
+                return Err(e);
+            }
+            Ok::<(), tauri_plugin_updater::Error>(())
         }
         .await;
         match done {
-            Ok(true) => h.restart(),
-            Ok(false) => app.change(|d| (d.update.version, d.update.part) = (None, None)),
+            Ok(()) => h.restart(),
             Err(e) => app.change(|d| {
+                crate::log::write(&format!("update {}: {e}", u.version));
+                d.update.installing = false;
                 d.update.part = None;
                 d.trouble = Some(Trouble::Update(e.to_string()));
             }),

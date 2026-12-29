@@ -62,6 +62,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release --locked -p matchback-engine
+      - name: モノラル2本に分かれたPGMの左右を確かめる
+        run: cargo test --release --locked -p matchback-engine --test monitor -- --ignored
       - name: 合わせて、正解と突き合わせる
         run: |
           target/release/matchback-cli "tests/show/work/media/TESTSHOW 1224" "tests/show/work/media/カメラ素材" --json answer.json

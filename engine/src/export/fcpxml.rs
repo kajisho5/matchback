@@ -52,7 +52,7 @@ impl<'a> Shelf<'a> {
             .a("hasAudio", u8::from(m.channels() > 0))
             .a("format", format);
         if m.channels() > 0 {
-            e = e.a("audioSources", 1).a("audioChannels", m.channels());
+            e = e.a("audioSources", m.audio.len()).a("audioChannels", m.channels());
         }
         self.out.push(e.a("src", url(path, "file://", ":")));
         (id, start, m)
@@ -64,6 +64,10 @@ fn form(drop: bool) -> &'static str {
 }
 
 pub fn write(show: &Show, plan: &Plan, name: &str, multicam: &str) -> String {
+    document(show, plan, name, multicam).page()
+}
+
+pub(super) fn document(show: &Show, plan: &Plan, name: &str, multicam: &str) -> El {
     let rate = show.clock.rate;
     let at = |k: i64| Sec::frames(k, rate);
     let t0 = at(show.origin);
@@ -89,22 +93,26 @@ pub fn write(show: &Show, plan: &Plan, name: &str, multicam: &str) -> String {
         cam = cam.c(lane);
     }
 
-    // 本番の音（収録のPGM）。最初のカットにぶら下げる
-    let mut sound = vec![];
+    // 分割収録の音は、各ファイルの頭が入るカットにつなぐ。
+    let mut sound = BTreeMap::new();
     for p in plan.angles.get(&plan.program).into_iter().flat_map(|a| &a.pieces) {
         let (id, s0, m) = shelf.asset(&p.path);
         if m.channels() == 0 {
             continue;
         }
+        let Some(cut) = plan.cuts.get(plan.cuts.partition_point(|c| c.end <= p.start)) else { continue };
+        let offset = if cut.angle.is_some() { t0 + at(p.start) } else { at(p.start - cut.start) };
+        let s0 = s0 + Sec::frames(p.src, m.rate);
         let long = at(p.end - p.start);
         let inner = el("audio").a("ref", id).a("offset", s0).a("start", s0).a("duration", long).a("role", "dialogue");
-        sound.push(el("clip").a("name", "Program Audio").a("lane", "-1").a("offset", t0 + at(p.start)).a("start", s0).a("duration", long).a("tcFormat", drop).c(inner));
+        sound.entry(cut.start).or_insert_with(Vec::new).push(el("clip").a("name", "Program Audio").a("lane", "-1").a("offset", offset).a("start", s0).a("duration", long).a("tcFormat", drop).c(inner));
     }
     let mut spine = el("spine");
     for c in &plan.cuts {
         let long = at(c.end - c.start);
+        let audio = sound.remove(&c.start).unwrap_or_default();
         let Some(num) = c.angle else {
-            spine = spine.c(el("gap").a("name", "Gap").a("offset", t0 + at(c.start)).a("start", "0s").a("duration", long));
+            spine = spine.c(el("gap").a("name", "Gap").a("offset", t0 + at(c.start)).a("start", "0s").a("duration", long).all(audio));
             continue;
         };
         if c.mix > 0 {
@@ -119,7 +127,7 @@ pub fn write(show: &Show, plan: &Plan, name: &str, multicam: &str) -> String {
             .a("duration", long)
             .a("srcEnable", "video")
             .c(el("mc-source").a("angleID", format!("angle{num}")).a("srcEnable", "video"));
-        spine = spine.c(clip.all(std::mem::take(&mut sound)));
+        spine = spine.c(clip.all(audio));
     }
 
     let seq = el("sequence").a("format", &base).a("duration", at(show.total)).a("tcStart", t0).a("tcFormat", drop).a("audioLayout", "stereo").a("audioRate", "48k").c(spine);
@@ -128,5 +136,5 @@ pub fn write(show: &Show, plan: &Plan, name: &str, multicam: &str) -> String {
         .all(shelf.out)
         .c(el("effect").a("id", "fx1").a("name", "Cross Dissolve").a("uid", DISSOLVE))
         .c(el("media").a("id", "mc1").a("name", multicam).c(cam));
-    el("fcpxml").a("version", "1.8").c(resources).c(el("library").c(el("event").a("name", "matchback").c(project))).page()
+    el("fcpxml").a("version", "1.8").c(resources).c(el("library").c(el("event").a("name", "matchback").c(project)))
 }

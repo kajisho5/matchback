@@ -4,6 +4,7 @@ import type { SendProblem, Trouble, View } from "../api";
 import { api, usePrefs } from "../api";
 import { Icon } from "../icons";
 import type { Do } from "../next";
+import { MAC } from "../platform";
 import { said, t } from "../words";
 import { Dialog, type Say } from "./Dialog";
 
@@ -104,7 +105,11 @@ export function TroubleDialog({ trouble, act, open = () => {} }: { trouble: Trou
       case "empty":
         return { title: w.empty, body: <p>{w.emptyBody}</p>, buttons: pick };
       case "update":
-        return { title: w.update, body: <p>{w.updateBody(trouble.detail)}</p>, buttons: [shut] };
+        return {
+          title: w.update,
+          body: <><p className="break-words">{w.updateBody(trouble.detail)}</p>{MAC && <p className="mt-3">{w.updateMac}</p>}</>,
+          buttons: [{ label: w.download, run: () => api.page("releases") }, shut],
+        };
       case "newest":
         return { title: w.newest, body: <p>{w.newestBody(trouble.detail)}</p>, buttons: [shut] };
       default:

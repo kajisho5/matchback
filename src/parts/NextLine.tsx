@@ -18,9 +18,9 @@ export function NextLine({ next, view, act, update }: { next: Next; view: View; 
         </button>
       ))}
       <span className="ml-auto flex items-center gap-2 pl-4">
-        {u.part !== null ? (
+        {u.installing || u.checking ? (
           <span className="flex items-center gap-2 text-sub">
-            {t.next.updating}
+            {u.checking ? t.next.checkUpdate : t.next.updating}
             <Meter part={u.part} short />
           </span>
         ) : (
@@ -40,10 +40,14 @@ export function NextLine({ next, view, act, update }: { next: Next; view: View; 
   );
 }
 
-function Meter({ part, short }: { part: number | null; short?: boolean }) {
+export function Meter({ part, short }: { part: number | null; short?: boolean }) {
+  const value = part === null ? undefined : Math.min(100, Math.max(0, Math.round(part * 100)));
   return (
-    <span className={`mr-1 block h-1 flex-none overflow-hidden rounded-full bg-ctl-hi ${short ? "w-20" : "w-40"}`} role="progressbar" aria-valuenow={part === null ? undefined : Math.round(part * 100)}>
-      {part === null ? <i className="meter-idle block h-1 w-1/3 bg-text" /> : <i className="block h-1 bg-text" style={{ width: `${Math.max(2, part * 100)}%` }} />}
-    </span>
+    <>
+      <span className={`mr-1 block h-1 flex-none overflow-hidden rounded-full bg-ctl-hi ${short ? "w-20" : "w-40"}`} role="progressbar" aria-valuenow={value}>
+        {value === undefined ? <i className="meter-idle block h-1 w-1/3 bg-text" /> : <i className="block h-1 bg-text" style={{ width: `${value}%` }} />}
+      </span>
+      {value !== undefined && <span aria-hidden="true" className="w-10 flex-none text-right tabular-nums">{value}%</span>}
+    </>
   );
 }

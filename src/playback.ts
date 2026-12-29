@@ -27,8 +27,14 @@ export function unpack(buf: ArrayBuffer): Item[] {
   return out;
 }
 
+/** MacのWebKitで音を出せるよう、再生ボタンやキーを押した時点で音を開く。 */
+export function startAudio() {
+  const ctx = new AudioContext({ latencyHint: "interactive" });
+  void ctx.resume();
+  return ctx;
+}
+
 export class Playback {
-  private readonly ctx = new AudioContext({ sampleRate: SR, latencyHint: "interactive" });
   private readonly out = new Channel<ArrayBuffer>();
   private readonly sides = [new Map<number, Picture>(), new Map<number, Picture>()];
   private readonly last: (Promise<Picture> | null)[] = [null, null];
@@ -41,6 +47,7 @@ export class Playback {
   private live = new Set<AudioBufferSourceNode>();
 
   constructor(
+    private readonly ctx: AudioContext,
     sel: Sel,
     private readonly from: number,
     private readonly total: number,
@@ -59,7 +66,12 @@ export class Playback {
     this.ended = true;
     cancelAnimationFrame(this.timer);
     api.halt();
-    void this.ctx.close();
+    // シークの前後で音の時計は共用する。前の位置の予約だけを取り消す。
+    for (const s of this.live) {
+      s.stop();
+      s.disconnect();
+    }
+    this.live.clear();
     for (const m of this.sides) m.forEach((p) => p?.close());
   }
 

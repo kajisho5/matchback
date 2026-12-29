@@ -37,7 +37,10 @@ impl El {
             self.text = Some(v.to_string());
         }
     }
-    fn write(&self, out: &mut String, deep: usize) {
+    fn count(&self) -> usize {
+        1 + self.kids.iter().map(El::count).sum::<usize>()
+    }
+    fn write(&self, out: &mut String, deep: usize, tick: &mut impl FnMut()) {
         let pad = " ".repeat(deep);
         let _ = write!(out, "{pad}<{}", self.name);
         for (k, v) in &self.attrs {
@@ -51,16 +54,47 @@ impl El {
             (None, false) => {
                 out.push_str(">\n");
                 for k in &self.kids {
-                    k.write(out, deep + 1);
+                    k.write(out, deep + 1, tick);
                 }
                 let _ = writeln!(out, "{pad}</{}>", self.name);
             }
         }
+        tick();
     }
     pub fn page(&self) -> String {
+        self.render(&mut || {})
+    }
+
+    fn render(&self, tick: &mut impl FnMut()) -> String {
         let mut s = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE {}>\n", self.name);
-        self.write(&mut s, 0);
+        self.write(&mut s, 0, tick);
         s
+    }
+
+    /// 前半は書き終えたXML要素の割合、後半は保存したバイトの割合。失敗したら100にはしない。
+    pub(super) fn save<W: std::io::Write>(&self, open: impl FnOnce() -> std::io::Result<W>, mut progress: impl FnMut(u8)) -> std::io::Result<()> {
+        let total = self.count();
+        let (mut done, mut last) = (0, 0);
+        let mut tell = |n| {
+            if n > last {
+                progress(n);
+                last = n;
+            }
+        };
+        let xml = self.render(&mut || {
+            done += 1;
+            tell((50 * done / total) as u8);
+        });
+        let mut file = open()?;
+        let mut bytes = 0;
+        for chunk in xml.as_bytes().chunks(64 * 1024) {
+            file.write_all(chunk)?;
+            bytes += chunk.len();
+            tell(50 + (49 * bytes / xml.len()) as u8);
+        }
+        file.flush()?;
+        tell(100);
+        Ok(())
     }
 }
 

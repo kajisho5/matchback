@@ -146,8 +146,16 @@ pub enum Trouble {
     Newest(String),
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Default, Serialize)]
 pub struct Update {
+    /// ボタンに出したバージョンのURLと署名。画面には渡さない。
+    #[serde(skip)]
+    pub pending: Option<Arc<tauri_plugin_updater::Update>>,
+    /// 起動時の確認中に、人がメニューからも確かめた場合に返事をする
+    #[serde(skip)]
+    pub asked: bool,
+    pub checking: bool,
+    pub installing: bool,
     pub version: Option<String>,
     /// 入れ替えている間の進み具合
     pub part: Option<f32>,

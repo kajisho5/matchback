@@ -115,12 +115,14 @@ impl Doc<'_> {
         (1..=2)
             .map(|ch| {
                 let mut track = el("track").a("currentExplodedTrackIndex", ch - 1).a("totalExplodedTrackCount", 2).a("premiereTrackType", "Stereo");
-                for (i, p) in pieces.iter().enumerate().filter(|(_, p)| self.plan.media[&p.path].channels() > 0) {
+                for (i, p) in pieces.iter().filter(|p| self.plan.media[&p.path].channels() > 0).enumerate() {
                     let m = &self.plan.media[&p.path];
                     let id = |c: i32| format!("{tag}-{}-{c}", i + 1);
                     let mut c = el("clipitem").a("id", id(ch)).a("premiereChannelType", "stereo").t("name", m.name()).t("duration", m.frames).c(rate(m.rate));
                     c = c.t("start", p.start).t("end", p.end).t("in", p.src).t("out", p.src + p.end - p.start).c(self.file(&p.path));
-                    c = c.c(el("sourcetrack").t("mediatype", "audio").t("trackindex", ch));
+                    // モノラルなら、左右とも存在する1ch目を使う
+                    let source = if m.channels() == 1 { 1 } else { ch };
+                    c = c.c(el("sourcetrack").t("mediatype", "audio").t("trackindex", source));
                     for o in 1..=2 {
                         c = c.c(el("link").t("linkclipref", id(o)).t("mediatype", "audio").t("trackindex", o).t("clipindex", i + 1).t("groupindex", 1));
                     }
@@ -201,7 +203,11 @@ impl Doc<'_> {
 }
 
 pub fn write(show: &Show, plan: &Plan, names: &Names) -> String {
+    document(show, plan, names).page()
+}
+
+pub(super) fn document(show: &Show, plan: &Plan, names: &Names) -> El {
     let mut d = Doc { show, plan, names, files: vec![], clips: 0, angles: vec![] };
     let kids = el("children").c(d.multicam()).c(d.stacked());
-    el("xmeml").a("version", "5").c(el("project").t("name", &names.timeline).c(kids)).page()
+    el("xmeml").a("version", "5").c(el("project").t("name", &names.timeline).c(kids))
 }

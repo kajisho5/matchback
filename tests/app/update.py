@@ -178,6 +178,7 @@ wait("新しいアプリが、同じ素材を合わせ終わるまで", lambda: 
 time.sleep(5)
 picture(SHOTS / "4_入れ替わったあと.png")
 print("おわり", installed(), "動いているか", bool(running()), "聞かれた物", asked)
+assert asked == ["/latest.json", f"/{NEW.name}"], f"更新の確認とダウンロードは1回ずつのはずです：{asked}"
 assert running() and not first & running(), "古いアプリが残っているか、新しいアプリが動いていません"
 keep_log(SHOTS / "4_log.txt")
 close()

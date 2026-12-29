@@ -18,7 +18,7 @@
   const undecided = file(6, "C0003.MP4", 2, "undecided", [5300, 8000], { note: { ja: "映像が一致する位置が見つかりませんでした。", en: "No position with matching picture was found." }, points: 0, drift: null });
   const broken = [file(7, "GOPR0007.MP4", null, "failed", null, { info: null, note: { ja: "映像が入っていません。", en: "There is no video in this file." } }), file(8, "C0009.MP4", null, "gone", null, { info: null })];
   const open = { state: "open", version: "21", project: "冬の公演 編集", fps: "59.94", rendering: false };
-  const base = { rev: 1, opening: false, held: 0, ask: false, project: { path: "/Users/編集/冬の公演.matchback", dirty: true }, undo: true, redo: true, show, files, lanes: 1, job: null, paused: false, ready: true, cutting: false, davinci: open, sending: null, sent: null, changed: false, trouble: null, update: { version: null, part: null } };
+  const base = { rev: 1, opening: false, held: 0, ask: false, project: { path: "/Users/編集/冬の公演.matchback", dirty: true }, undo: true, redo: true, show, files, lanes: 1, job: null, paused: false, ready: true, cutting: false, davinci: open, sending: null, sent: null, changed: false, trouble: null, update: { checking: false, installing: false, version: null, part: null } };
   /** 確かめる場面 */
   const SCENES = {
     最初: { show: null, files: [], project: null },
@@ -35,6 +35,8 @@
     書けない: { trouble: { kind: "export", detail: { ja: "この場所には書き出せません。別の場所を選んでください。", en: "The file can't be written here. Choose another location." } } },
     失敗: { trouble: { kind: "send", detail: { why: "failed", project: "冬の公演 編集", detail: { ja: "応答がありませんでした。", en: "There was no response." } } } },
     動画が無い: { show: null, files: [], project: null, trouble: { kind: "empty" } },
+    更新中: { update: { version: "9.9.9", checking: false, installing: true, part: 0.72 } },
+    更新失敗: { trouble: { kind: "update", detail: "Read-only file system" } },
     最新: { trouble: { kind: "newest", detail: "0.1.0" } },
     別の物を開く: { ask: true },
     PGMだけの検出中: { cutting: true, job: { file: null, part: 0.6 }, project: null },
@@ -99,6 +101,10 @@
     transformCallback: (f) => (back.set(++n, f), n),
     unregisterCallback: (id) => back.delete(id),
     invoke: async (name, args) => {
+      if (name === "write" && asked.get("scene") === "書き出し中") {
+        args.channel.onmessage(0.37);
+        return new Promise((resolve) => { window.finishExport = resolve; });
+      }
       if (answer[name]) return answer[name](args);
       if (!/^plugin:event|^plugin:window|^look$|^menu$/.test(name)) window.__asked.push(`${name} ${JSON.stringify(args)}`);
       if (name === "plugin:dialog|save") return "/Users/編集/架空の公演 元素材.fcpxml";

@@ -23,7 +23,7 @@ SHOTS = Path(sys.argv[1]) if len(sys.argv) > 1 else None
 # 場面と、そこから先に押しておく物
 SCENES = {
     "最初": [], "預かり": [], "収録だけ": [], "同期中": [], "要確認あり": [], "オフライン": [], "そろった": [], "送った": [], "送信中": [],
-    "開けない素材": [], "受け付けない": [], "書けない": [], "失敗": [], "動画が無い": [], "最新": [], "別の物を開く": [], "PGMだけ": ["row 2"], "PGMだけの検出中": [], "PGMだけの一時停止": [], "カットの失敗": [],
+    "開けない素材": [], "受け付けない": [], "書けない": [], "失敗": [], "動画が無い": [], "最新": [], "更新失敗": [], "更新中": [], "別の物を開く": [], "PGMだけ": ["row 2"], "PGMだけの検出中": [], "PGMだけの一時停止": [], "カットの失敗": [],
     "そろった：ファイル": ["menu 0"], "そろった：最近使った物": ["menu 0", "over 1"], "そろった：編集": ["row 2", "menu 1"], "そろった：表示": ["menu 2"], "そろった：ヘルプ": ["menu 3"],
     "そろった：右クリック": ["right 3"], "そろった：設定": ["key Control+,"], "そろった：アプリについて": ["menu 3", "last"], "送信中：閉じる": ["key Control+Shift+W"],
     "ヘルプの窓": [],
@@ -178,6 +178,13 @@ def main():
                         SHOTS.mkdir(parents=True, exist_ok=True)
                         page.screenshot(path=str(SHOTS / f"{lang}-{size[0]}-{s}.png"))
                     bad += [f"{s}（{lang}、幅{size[0]}）：「{t}」が、はみ出しています" for t in page.evaluate(SPILL)]
+                # 書き出しが終わる前に、数値とバーに同じ進み具合が出る
+                page.goto(f"http://127.0.0.1:{web.server_address[1]}/?lang={lang}&scene=" + quote("書き出し中"))
+                page.locator("section[aria-live] button", has_text="Premiere").click()
+                page.locator('dialog [role=progressbar][aria-valuenow="37"]').wait_for()
+                assert "37%" in page.locator("dialog").inner_text()
+                page.evaluate("window.finishExport()")
+                page.locator("dialog [role=progressbar]").wait_for(state="detached")
         page.set_viewport_size({"width": 1440, "height": 900})
         for s in SCENES:
             scene(s)

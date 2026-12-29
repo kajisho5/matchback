@@ -515,16 +515,20 @@ fn stop_sending(c: Here) {
 
 /// 編集ソフトで読み込むファイルを書く。書けなかったら、理由を知らせの窓に出す
 #[tauri::command]
-fn write(c: Here, kind: String, path: PathBuf, en: bool) -> Result<(), ()> {
+async fn write(c: Here<'_>, kind: String, path: PathBuf, en: bool, channel: Channel<f32>) -> Result<(), ()> {
     let (show, plan) = {
         let d = c.app.look();
         (d.show.clone(), d.plan.clone())
     };
     let (Some(show), Some(plan)) = (show, plan) else { return Err(()) };
     let n = names(&show.name, en);
-    let xml = if kind == "premiere" { export::xmeml::write(&show, &plan, &n) } else { export::fcpxml::write(&show, &plan, &n.timeline, &n.multicam) };
-    let done = std::fs::write(&path, xml);
-    log::write(&format!("export {kind} {}: {done:?}", path.display()));
+    let done = tauri::async_runtime::spawn_blocking(move || {
+        let done = export::save(&show, &plan, &n, kind == "premiere", &path, |value| {
+            let _ = channel.send(value as f32 / 100.0);
+        });
+        log::write(&format!("export {kind} {}: {done:?}", path.display()));
+        done
+    }).await.map_err(std::io::Error::other).and_then(|r| r);
     done.map_err(|e| c.app.change(|d| d.trouble = Some(Trouble::Export(text!("この場所には書き出せません。別の場所を選んでください。（{e}）", "The file can't be written here. Choose another location. ({e})")))))
 }
 

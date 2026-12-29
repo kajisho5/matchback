@@ -88,7 +88,7 @@ export type View = {
   sent: { project: string; timeline: string } | null;
   changed: boolean;
   trouble: Trouble | null;
-  update: { version: string | null; part: number | null };
+  update: { checking: boolean; installing: boolean; version: string | null; part: number | null };
   /** 開いているプロジェクトファイル。dirty は、保存したあとで変わったか */
   project: { path: string; dirty: boolean } | null;
   undo: boolean;
@@ -104,7 +104,7 @@ export type Shot = { key: string; frame: number; name: string; time: string; liv
 export type Pair = { left: Shot | null; right: Shot | null };
 export type To = "open" | "new";
 
-const EMPTY: View = { rev: -1, opening: false, held: 0, ask: false, show: null, files: [], lanes: 0, job: null, paused: false, ready: false, cutting: false, davinci: null, sending: null, sent: null, changed: false, trouble: null, update: { version: null, part: null }, project: null, undo: false, redo: false };
+const EMPTY: View = { rev: -1, opening: false, held: 0, ask: false, show: null, files: [], lanes: 0, job: null, paused: false, ready: false, cutting: false, davinci: null, sending: null, sent: null, changed: false, trouble: null, update: { checking: false, installing: false, version: null, part: null }, project: null, undo: false, redo: false };
 const NONE: Lanes = { rev: 0, cameras: {}, air: [] };
 
 let view = EMPTY;
@@ -188,7 +188,10 @@ export const api = {
   look: () => say("look"),
   send: (to: To, expect: string | null) => say("send", { to, expect, en: lang === "en" }),
   stopSending: () => say("stop_sending"),
-  write: (kind: "premiere" | "fcpxml", path: string) => invoke<void>("write", { kind, path, en: lang === "en" }),
+  write: (kind: "premiere" | "fcpxml", path: string, progress: (part: number) => void) => {
+    const channel = new Channel<number>(progress);
+    return invoke<void>("write", { kind, path, en: lang === "en", channel });
+  },
   /** 保存できたら true。path が無ければ、開いているファイルに上書きする */
   save: (path?: string) => invoke<boolean>("save", { path }),
   closeShow: () => say("close_show"),

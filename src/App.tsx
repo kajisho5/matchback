@@ -3,12 +3,14 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save as saveAs } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type File, type Lanes, type Pair, type Recent, type Sel, type Show, type To, type View, api, useLang, useLanes, useView, useWave } from "./api";
+import { startAudio } from "./playback";
 import { fpsOf } from "./clock";
 import type { Commands } from "./menu";
 import { type Do, blocked, next, settled, usable } from "./next";
+import { Dialog } from "./parts/Dialog";
 import { AboutDialog, AnywayDialog, LeaveDialog, SettingsDialog, TroubleDialog, WroteDialog } from "./parts/Dialogs";
 import { Monitor } from "./parts/Monitor";
-import { NextLine } from "./parts/NextLine";
+import { Meter, NextLine } from "./parts/NextLine";
 import { Properties } from "./parts/Properties";
 import { Shell } from "./parts/Shell";
 import { Sources } from "./parts/Sources";
@@ -175,7 +177,10 @@ function Bench({ view, show, lanes, over, recents, commands, title, told, save, 
   const [k, setK] = useState(() => Math.floor(show.total / 2));
   /** いまモニターに出ている、左右の絵の素性 */
   const [pair, setPair] = useState<Pair>({ left: null, right: null });
-  const [playing, setPlaying] = useState(false);
+  const [audio, setAudio] = useState<AudioContext | null>(null);
+  const playing = audio !== null;
+  const setPlaying = useCallback((on: boolean) => setAudio(on ? startAudio() : null), []);
+  useEffect(() => () => { void audio?.close(); }, [audio]);
   /** 再生中に場所を動かしたら増える。モニターは、その場所から再生し直す */
   const [cue, setCue] = useState(0);
   const [wipe, setWipe] = useState(true);
@@ -184,13 +189,14 @@ function Bench({ view, show, lanes, over, recents, commands, title, told, save, 
   const [front, setFront] = useState("monitor");
   const [to, setTo] = useState<To>("open");
   const [anyway, setAnyway] = useState(false);
+  const [writing, setWriting] = useState<number | null>(null);
   const [wrote, setWrote] = useState<{ kind: "premiere" | "fcpxml"; path: string } | null>(null);
   /** 作業を追いかけて、見る物を自動で替える。人が何かを選んだら、終わるまで追わない */
   const follow = useRef(true);
 
   const seek = useCallback((n: number) => setK(Math.max(0, Math.min(show.total - 1, Math.round(n)))), [show.total]);
   const jump = useCallback((n: number) => (seek(n), setCue((c) => c + 1)), [seek]);
-  const halt = useCallback((n: number) => (seek(n), setPlaying(false)), [seek]);
+  const halt = useCallback((n: number) => (seek(n), setPlaying(false)), [seek, setPlaying]);
   const choose = useCallback((s: Sel) => {
     follow.current = false;
     setSel((o) => (JSON.stringify(o) === JSON.stringify(s) ? o : s));
@@ -266,10 +272,15 @@ function Bench({ view, show, lanes, over, recents, commands, title, told, save, 
     const path = await saveAs({ title: t.pick.export, defaultPath: (kind === "premiere" ? t.pick.premiereName : t.pick.fcpxmlName)(show.name), filters: [kind === "premiere" ? { name: "XML", extensions: ["xml"] } : { name: "FCPXML", extensions: ["fcpxml"] }] });
     if (!path) return;
     // 書けなかったときは、Rust側が理由を知らせの窓に出す
-    await api.write(kind, path).then(
-      () => setWrote({ kind, path }),
-      () => {},
-    );
+    setWriting(0);
+    try {
+      await api.write(kind, path, (part) => setWriting((old) => old === null ? null : part));
+      setWrote({ kind, path });
+    } catch {
+      // 書き出しの失敗は TroubleDialog に出す
+    } finally {
+      setWriting(null);
+    }
   };
   const send = () => {
     const d = view.davinci;
@@ -319,7 +330,7 @@ function Bench({ view, show, lanes, over, recents, commands, title, told, save, 
   };
   const file = view.files.find((f) => f.id === chosen);
   useKeys({
-    space: () => setPlaying((p) => !p),
+    space: () => setPlaying(!playing),
     move: (d, big, alt) => {
       const n = d * (big ? Math.round(fpsOf(show)) : 1);
       if (alt) file?.span && api.nudge(file.id, n);
@@ -375,7 +386,7 @@ function Bench({ view, show, lanes, over, recents, commands, title, told, save, 
       <NextLine next={line} view={view} act={act} update={() => leave("update")} />
       <div ref={upper} onPointerDownCapture={touch} className={`grid min-h-0 flex-1 gap-1.5 rounded-[10px] ${over ? "outline outline-1 outline-active" : ""}`} style={{ gridTemplateColumns: columns }}>
         <Sources view={view} lanes={lanes} sel={sel} act={front === "sources"} choose={choose} open={openFile} go={jump} pick={(folder) => void pick(folder)} commands={now} />
-        <Monitor view={view} sel={sel} k={k} seek={seek} jump={jump} halt={halt} cut={cut} cue={cue} pair={pair} setPair={setPair} playing={playing} setPlaying={setPlaying} wipe={wipe} setWipe={setWipe} split={split} setSplit={setSplit} act={front === "monitor"} choose={choose} open={openFile} find={() => file && jump(bestSpot(file, lanes, show))} />
+        <Monitor view={view} sel={sel} k={k} seek={seek} jump={jump} halt={halt} cut={cut} cue={cue} pair={pair} setPair={setPair} audio={audio} setPlaying={setPlaying} wipe={wipe} setWipe={setWipe} split={split} setSplit={setSplit} act={front === "monitor"} choose={choose} open={openFile} find={() => file && jump(bestSpot(file, lanes, show))} />
         <Properties view={view} lanes={lanes} sel={sel} act={front === "props"} />
       </div>
       {/* カメラが増えたら、窓の4割までタイムラインを高くする */}
@@ -385,6 +396,7 @@ function Bench({ view, show, lanes, over, recents, commands, title, told, save, 
       <StatusBar view={view} lanes={lanes} k={k} sel={sel} choose={choose} openFile={openFile} go={jump} told={told} />
       {view.trouble && <TroubleDialog trouble={view.trouble} act={act} open={openName} />}
       {anyway && <AnywayDialog names={view.files.filter((f) => f.used && f.state === "undecided").map((f) => f.name)} close={() => setAnyway(false)} send={send} open={openName} />}
+      {writing !== null && <Dialog close={() => {}} say={{ title: t.dialog.writing, body: <span className="flex items-center gap-2" data-says><Meter part={writing} /></span>, buttons: [] }} />}
       {wrote && <WroteDialog {...wrote} close={() => setWrote(null)} />}
     </Shell>
   );

@@ -153,6 +153,15 @@ fn run_up(path: &Path) -> f64 {
     if gap > 0.0 { gap * 1.5 + 0.5 } else { 12.0 }
 }
 
+/// PGMの左右が別のモノラル音声に入っている場合も、両方をモニターへ送る。
+pub fn monitor_audio(c: &mut Command, streams: &[u32]) {
+    if matches!(streams, [1, 1, ..]) {
+        c.args(["-filter_complex", "[0:a:0][0:a:1]join=inputs=2:channel_layout=stereo:map=0.0-FL|1.0-FR[pgm]", "-map", "[pgm]"]);
+    } else {
+        c.args(["-map", "0:a:0"]);
+    }
+}
+
 /// 音を頭から順に読む。`each` には、全チャンネルを並べた1かたまり（[ch0, ch1, … の繰り返し]）が届く。
 pub fn listen(m: &Media, stop: &Stop, mut each: impl FnMut(&[f32]) -> Result<()>) -> Result<()> {
     let ch = m.channels();

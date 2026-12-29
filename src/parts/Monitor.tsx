@@ -42,7 +42,7 @@ type Props = {
   cue: number;
   pair: Pair;
   setPair: (p: Pair) => void;
-  playing: boolean;
+  audio: AudioContext | null;
   setPlaying: (on: boolean) => void;
   wipe: boolean;
   setWipe: (on: boolean) => void;
@@ -56,7 +56,8 @@ type Props = {
   find: () => void;
 };
 
-export function Monitor({ view, sel, k, seek, jump, halt, cut, cue, pair, setPair, playing, setPlaying, wipe, setWipe, split, setSplit, act, choose, open, find }: Props) {
+export function Monitor({ view, sel, k, seek, jump, halt, cut, cue, pair, setPair, audio, setPlaying, wipe, setWipe, split, setSplit, act, choose, open, find }: Props) {
+  const playing = audio !== null;
   const show = view.show!;
   const clock = new Clock(show, show.drop);
   const fps = fpsOf(show);
@@ -141,10 +142,11 @@ export function Monitor({ view, sel, k, seek, jump, halt, cut, cue, pair, setPai
   const at = useRef(k);
   at.current = k;
   useEffect(() => {
-    if (!playing || w === 0) return;
+    if (!audio || w === 0) return;
     let asked = 0;
     const big = Math.min(pw, 1280);
     const p = new Playback(
+      audio,
       sel,
       at.current >= show.total - 2 ? 0 : at.current,
       show.total,
@@ -163,7 +165,7 @@ export function Monitor({ view, sel, k, seek, jump, halt, cut, cue, pair, setPai
     );
     return () => p.stop();
     // 見ている物や場所が変わったら、そこから再生し直す
-  }, [playing, cue, sel, w, pw, ph, paint, fps, show.total, show.width, show.height, seek, setPair, setPlaying]);
+  }, [audio, cue, sel, w, pw, ph, paint, fps, show.total, show.width, show.height, seek, setPair, setPlaying]);
 
   const cuts = show.cuts;
   const now = cuts.findLastIndex((c) => c <= k);
