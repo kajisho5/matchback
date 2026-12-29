@@ -1920,7 +1920,7 @@ dependencies = [
 
 [[package]]
 name = "matchback"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "matchback-engine",
  "nix",
@@ -1939,7 +1939,7 @@ dependencies = [
 
 [[package]]
 name = "matchback-engine"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "realfft",
  "serde",
