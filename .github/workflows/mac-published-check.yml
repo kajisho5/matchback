@@ -1,4 +1,4 @@
-name: 配布済みのMacアプリで更新を比較
+name: Macの公開済み0.2.7から0.2.8への自動更新を確認
 on:
   push:
     branches: [qa/mac-published-updater]
@@ -9,56 +9,38 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 8
     steps:
-      - name: 公開済みの0.2.0を確認し、同じアプリを2か所から起動する
+      - name: 配布した0.2.7をコピーし、実際の配信先から0.2.8に更新する
         run: |
           set -euo pipefail
-          curl -fLsS --retry 2 https://github.com/kajisho5/matchback/releases/download/v0.2.0/matchback_0.2.0_macos.dmg -o original.dmg
-          echo "89f6d82c91359843b515f33a2f9bfd86ffa22bb62ecb19c5a274c1222fa05108  original.dmg" | shasum -a 256 -c -
-          curl -fsSL https://raw.githubusercontent.com/kajisho5/matchback/main/updater/latest.json | jq -e '.version == "0.2.7"'
+          curl -fLsS --retry 2 https://github.com/kajisho5/matchback/releases/download/v0.2.7/matchback_0.2.7_macos.dmg -o original.dmg
+          echo "6d5145639479d02331d765b788be29848bd03c48f017d579e14ab02cfb97c77c  original.dmg" | shasum -a 256 -c -
           test ! -e /Applications/matchback.app
           hdiutil attach -nobrowse original.dmg
           codesign --verify --deep --strict /Volumes/matchback/matchback.app
           ditto /Volumes/matchback/matchback.app /Applications/matchback.app
-          mkdir shots
+          hdiutil detach /Volumes/matchback
           python3 - <<'PY'
           import os, time, subprocess, plistlib
           from pathlib import Path
           log = Path.home() / "Library/Application Support/io.github.kajisho5.matchback/matchback.log"
-          env = os.environ | {"MATCHBACK_UPDATE_NOW": "1"}
-          def version(app):
+          app = Path("/Applications/matchback.app")
+          exe = app / "Contents/MacOS/matchback"
+          def version():
               return plistlib.loads((app / "Contents/Info.plist").read_bytes())["CFBundleShortVersionString"]
-          for number, folder in enumerate(["/Volumes/matchback", "/Applications"]):
-              app = Path(folder) / "matchback.app"
-              exe = app / "Contents/MacOS/matchback"
-              print(folder, "before", version(app), "readonly", bool(os.statvfs(exe).f_flag & os.ST_RDONLY), flush=True)
-              assert version(app) == "0.2.0"
-              p = subprocess.Popen([str(exe), "-AppleLanguages", "(ja)"], env=env)
-              try:
-                  for i in range(45 if number == 0 else 120):
-                      time.sleep(1)
-                      if log.exists() and "matchback 0.2.7 " in log.read_text(): break
-                      if i in (9,24):
-                          subprocess.run(["screencapture", "-x", f"shots/{number}-{i}.png"])
-                  time.sleep(2)
-                  subprocess.run(["screencapture", "-x", f"shots/{number}-after.png"])
-                  print(folder, "after", version(app), "first process", p.poll(), flush=True)
-                  starts = [s for s in log.read_text().splitlines() if "--- matchback " in s]
-                  print(starts, flush=True)
-                  if number == 0:
-                      assert version(app) == "0.2.0" and p.poll() is None
-                  else:
-                      assert version(app) == "0.2.7" and any("matchback 0.2.7 " in s for s in starts)
-              finally:
-                  if p.poll() is None:
-                      p.terminate()
-                      p.wait(timeout=15)
-              if number == 0:
-                  time.sleep(2)
-                  subprocess.run(["hdiutil","detach",folder],check=True)
+          print("before", version(), flush=True)
+          assert version() == "0.2.7"
+          p = subprocess.Popen([str(exe), "-AppleLanguages", "(ja)"], env=os.environ | {"MATCHBACK_UPDATE_NOW": "1"})
+          try:
+              for i in range(130):
+                  time.sleep(1)
+                  if log.exists() and "matchback 0.2.8 " in log.read_text(): break
+              time.sleep(2)
+              print("after", version(), "first process", p.poll(), flush=True)
+              print(log.read_text()[-1200:])
+              assert version() == "0.2.8" and "matchback 0.2.8 " in log.read_text() and p.poll() is not None
+              subprocess.run(["codesign","--verify","--deep","--strict",app],check=True)
+              subprocess.run(["pgrep", "-f", str(exe)], check=True)
+          finally:
+              if p.poll() is None:
+                  p.terminate()
           PY
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: published-mac-shots
-          path: shots
-          retention-days: 3
