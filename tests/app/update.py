@@ -17,6 +17,7 @@ Windowsでは、インストールとアンインストールの画面も1枚ず
 """
 import json
 import os
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -159,29 +160,32 @@ def check_disk_image():
     """読み取り専用のディスクイメージで、確認だけ行いダウンロード前に止まるか。"""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        stage, image, mount = root / "stage", root / "test.dmg", root / "mount"
+        stage, image = root / "stage", root / "test.dmg"
         stage.mkdir()
-        mount.mkdir()
         subprocess.run(["ditto", OLD, stage / "matchback.app"], check=True)
         subprocess.run(["hdiutil", "create", "-srcfolder", stage, "-format", "UDRO", "-volname", "matchback", image], check=True)
-        subprocess.run(["hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, image], check=True)
+        # /var のようにシンボリックリンクを含む起動パスを避け、通常のマウント先を使う。
+        mounted = subprocess.check_output(["hdiutil", "attach", "-readonly", "-nobrowse", "-plist", image])
+        mount = next(Path(v["mount-point"]) for v in plistlib.loads(mounted)["system-entities"] if "mount-point" in v)
         try:
             exe = mount / "matchback.app/Contents/MacOS/matchback"
             assert os.statvfs(exe).f_flag & os.ST_RDONLY
             log = data_dir() / "matchback.log"
-            matched.set()
             app = subprocess.Popen([exe], env=os.environ | {"MATCHBACK_UPDATE_NOW": "1"})
             try:
+                wait("更新の確認が届くまで", lambda: bool(asked), 60)
+                matched.set()
                 wait("読み取り専用の案内が出るまで", lambda: log.exists() and
                      "update: read-only app volume, skipping download" in log.read_text(encoding="utf-8"), 60)
                 time.sleep(2)
                 picture(SHOTS / "2_読み取り専用.png")
-                keep_log(SHOTS / "2_log.txt")
                 assert app.poll() is None, "アプリが終了しました"
                 assert asked == ["/latest.json"], f"読み取り専用で更新ファイルを要求しました：{asked}"
                 assert not (data_dir() / "reopen.json").exists()
                 print("読み取り専用のdmgでは確認のみ", asked, flush=True)
             finally:
+                print("起動場所", exe, "聞かれた物", asked, "終了コード", app.poll(), flush=True)
+                keep_log(SHOTS / "2_log.txt")
                 app.terminate()
                 app.wait(timeout=15)
                 matched.clear()
