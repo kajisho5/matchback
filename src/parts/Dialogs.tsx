@@ -104,6 +104,12 @@ export function TroubleDialog({ trouble, act, open = () => {} }: { trouble: Trou
         return { title: w.show, body: <p>{said(trouble.detail)}</p>, buttons: pick };
       case "empty":
         return { title: w.empty, body: <p>{w.emptyBody}</p>, buttons: pick };
+      case "update_read_only":
+        return {
+          title: w.updateLocation[trouble.detail].title,
+          body: <p>{w.updateLocation[trouble.detail].body}</p>,
+          buttons: [{ label: w.download, run: () => api.page("releases") }, shut],
+        };
       case "update":
         return {
           title: w.update,

@@ -144,6 +144,16 @@ pub struct Job {
     pub part: f32,
 }
 
+/// 読み取り専用の場所から起動したときの案内
+#[cfg(target_os = "macos")]
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateAdvice {
+    Copy,
+    Open,
+    Manual,
+}
+
 /// 画面に出す困りごと
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "kind", content = "detail", rename_all = "snake_case")]
@@ -162,6 +172,9 @@ pub enum Trouble {
     Export(Text),
     Audio(Text),
     Update(String),
+    /// Macで起動したアプリのあるボリュームが読み取り専用
+    #[cfg(target_os = "macos")]
+    UpdateReadOnly(UpdateAdvice),
     /// 新しいバージョンは無い。いまのバージョンの番号
     Newest(String),
 }

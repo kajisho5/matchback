@@ -293,6 +293,20 @@ export const en: Words = {
     audio: "Check the audio in DaVinci",
     export: "The file could not be exported",
     update: "matchback could not be updated",
+    updateLocation: {
+      copy: {
+        title: "Move matchback to Applications",
+        body: "Save your work and quit matchback. In Finder, drag the matchback icon to Applications. Reopen it from there to update.",
+      },
+      open: {
+        title: "Open matchback from Applications",
+        body: "You already have a copy of matchback in Applications. Save your work and quit matchback. Open that copy and choose Check for Updates…",
+      },
+      manual: {
+        title: "Can’t update from this location",
+        body: "Download the latest DMG from the releases page. Save your work, quit matchback and install it in a writable location.",
+      },
+    },
     updateMac: "If you opened matchback from a disk image, quit and copy it to Applications before reopening it. To update manually, download the latest DMG from the releases page.",
     download: "Open releases",
     updateBody: (s) => `Try again later. You can keep using this version. (${s})`,

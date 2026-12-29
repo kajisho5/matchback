@@ -1923,6 +1923,7 @@ name = "matchback"
 version = "0.2.7"
 dependencies = [
  "matchback-engine",
+ "nix",
  "serde",
  "serde_json",
  "sys-locale",

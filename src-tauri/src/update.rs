@@ -1,5 +1,7 @@
 //! 新しいバージョンがあるかを見て、入れ替える。
 use crate::desk::{Bring, Shared, Trouble};
+#[cfg(target_os = "macos")]
+use crate::desk::UpdateAdvice;
 use crate::keep::Reopen;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -65,6 +67,44 @@ pub fn check(h: AppHandle, app: Arc<Shared>, data: PathBuf, asked: bool) {
     });
 }
 
+/// DMGから起動すると、同じボリュームにアプリを退避できない。
+/// /Volumes 以下でも書き込める外付けディスクは使えるので、マウントの設定を調べる。
+#[cfg(target_os = "macos")]
+fn read_only_volume(path: &std::path::Path) -> std::io::Result<bool> {
+    use nix::sys::statvfs::{FsFlags, statvfs};
+    Ok(statvfs(path)?.flags().contains(FsFlags::ST_RDONLY))
+}
+
+/// コピー済みのアプリを古いdmgで上書きさせない。確認できないときも移動は勧めない。
+#[cfg(target_os = "macos")]
+fn update_advice() -> UpdateAdvice {
+    let mut advice = UpdateAdvice::Copy;
+    let home = std::env::home_dir().map(|p| p.join("Applications"));
+    for dir in std::iter::once(PathBuf::from("/Applications")).chain(home) {
+        let bundle = dir.join("matchback.app");
+        if matches!(bundle.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound) { continue }
+        let exe = bundle.join("Contents/MacOS/matchback");
+        if exe.is_file() && matches!(read_only_volume(&exe), Ok(false)) {
+            return UpdateAdvice::Open;
+        }
+        advice = UpdateAdvice::Manual;
+    }
+    advice
+}
+
+fn install_problem(e: tauri_plugin_updater::Error) -> Trouble {
+    // 事前に調べられなかった場合や、ダウンロード中に読み取り専用になった場合も同じ案内にする。
+    #[cfg(target_os = "macos")]
+    if let tauri_plugin_updater::Error::Io(ref err) = e {
+        if err.kind() == std::io::ErrorKind::ReadOnlyFilesystem {
+            let advice = update_advice();
+            crate::log::write(&format!("update: read-only app volume, advice={advice:?}"));
+            return Trouble::UpdateReadOnly(advice);
+        }
+    }
+    Trouble::Update(e.to_string())
+}
+
 /// ダウンロードして署名を確かめ、入れ替えて開き直す。入れてあった素材は、開き直したあとに戻す
 pub fn install(h: AppHandle, app: Arc<Shared>, data: PathBuf) {
     // 再確認で通信が途切れたり、表示と違うバージョンに替わったりしないようにする
@@ -79,6 +119,14 @@ pub fn install(h: AppHandle, app: Arc<Shared>, data: PathBuf) {
     tauri::async_runtime::spawn(async move {
         let (mut got, tell) = (0usize, app.clone());
         let done = async {
+            #[cfg(target_os = "macos")]
+            match std::env::current_exe().and_then(|p| read_only_volume(&p)) {
+                Ok(true) => {
+                    return Err(std::io::Error::from(std::io::ErrorKind::ReadOnlyFilesystem).into());
+                }
+                Ok(false) => {}
+                Err(e) => crate::log::write(&format!("update volume check: {e}")),
+            }
             let b = u
                 .download(
                     move |n, all| {
@@ -119,12 +167,15 @@ pub fn install(h: AppHandle, app: Arc<Shared>, data: PathBuf) {
         .await;
         match done {
             Ok(()) => h.restart(),
-            Err(e) => app.change(|d| {
+            Err(e) => {
                 crate::log::write(&format!("update {}: {e}", u.version));
-                d.update.installing = false;
-                d.update.part = None;
-                d.trouble = Some(Trouble::Update(e.to_string()));
-            }),
+                let problem = install_problem(e);
+                app.change(|d| {
+                    d.update.installing = false;
+                    d.update.part = None;
+                    d.trouble = Some(problem);
+                });
+            }
         }
     });
 }
